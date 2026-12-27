@@ -1,75 +1,87 @@
-Migeran LibGodot Project
-------------------------
+# LibGodot for Android and iOS
 
-## Features
+This fork of [Migeran’s LibGodot](https://github.com/migeran/libgodot) packages
+[Godot Engine](https://github.com/godotengine/godot) for use inside mobile apps.
+The host app controls the engine lifecycle and supplies the native surfaces
+where Godot renders its windows.
 
-* Compile Godot Engine as either static or shared library.
-* Expose Godot Engine controls (startup, iteration, shutdown) over the GDExtension API to a host process.
-* On Apple Platforms, Godot Engine windows (both the main window, and other windows created after startup) may be rendered into surfaces provided by the host process.
-  * This support can be extended to other platforms, read on for details.
-* Sample applications
-  * C++ Sample (tested on MacOS and Linux)
-  * SwiftUI Sample (tested on iOS)
+This fork maintains the mobile build scripts, packages the engine with matching
+C++ bindings, and checks the resulting SDK in CI. For an example of how an app
+uses the SDK, see [Preeternal/react-native-godot](https://github.com/Preeternal/react-native-godot).
 
-## Why LibGodot?
+## Choosing a version
 
-LibGodot has a number of different use cases.
-* Control Godot Engine from a host application
-  * E.g. Start Godot from a .NET process to use standard .NET tooling
-* Use it for automation of development tasks (e.g. building an asset pipeline using a Python GDExtension API) 
-* Embed Godot into another application while displaying Godot Windows as part of the host application's UI.
+For Godot 4.7.2, download the [SDK release](https://github.com/Preeternal/libgodot/releases/tag/4.7.2.preeternal.2)
+or build from the same tag using the commands below. The maintenance branch is
+`libgodot_47`.
 
-## Screenshot 
+The `libgodot_48` branch is for the 4.8 port. It still pins the 4.7.2 engine
+and bindings while work on the [4.8 engine branch](https://github.com/Preeternal/godot/tree/libgodot-4.8)
+is pending.
 
-<img src="doc/ios_test.jpg" width="600" align="center">
+## Getting the source
 
-This screenshot shows an iOS application displaying 4 Godot Engine Windows each laid out using SwiftUI.
+The mobile build uses two of the four submodules listed in [.gitmodules](.gitmodules).
+The commands below use HTTPS for both, overriding the engine’s SSH URL locally.
 
-## Quickstart
-
-See [Continuous integration](doc/CI.md) for build validation, artifacts and
-packaging details. See [Mobile audio variants](doc/Audio-variants.md) for
-playback-only builds and optional microphone capture.
-
-This repository is set up for easy testing of LibGodot.
-
-Execute the following commands
-```
-git clone --recursive https://github.com/migeran/libgodot_project
-
-cd libgodot_project
-
-# Build for the host platform (Mac and Linux)
-./build_libgodot.sh
-
-# Build for iOS (Mac only)
-./build_libgodot.sh --target ios 
+```sh
+git clone --branch 4.7.2.preeternal.2 https://github.com/Preeternal/libgodot.git
+cd libgodot
+git config submodule.godot.url https://github.com/Preeternal/godot.git
+git submodule update --init godot godot-cpp
+git submodule status godot godot-cpp
 ```
 
-### C++ Sample
+The release pins [Preeternal/godot](https://github.com/Preeternal/godot) at
+`7e8d419ff9` and [migeran/godot-cpp](https://github.com/migeran/godot-cpp)
+at `ace561a`. The build generates bindings from the pinned engine’s API.
 
-The C++ sample shows how Godot can be controlled by a host process, by displaying its own window.
+## SDK packages
 
-After libgodot is compiled successfully, run the following commands to test the C++ sample:
+| Target | Contents |
+| --- | --- |
+| Android | AAR, local Maven repository and C++ SDK for `arm64-v8a` and `armeabi-v7a` |
+| iOS | Engine and godot-cpp XCFrameworks for ARM64 devices and Simulator |
 
+On iOS, select the renderer before creating the engine instance. Use Metal
+(`metal`, `mobile`, `CAMetalLayer`) on devices and OpenGL ES 3
+(`opengl3`, `gl_compatibility`, `CAEAGLLayer`) in Simulator.
+
+## Building from source
+
+The examples assume a macOS host with Python 3, SCons and Xcode. Android builds
+also require the Android SDK and NDK. See the [build workflow](.github/workflows/libgodot_builds.yml)
+for the toolchain setup.
+
+Generate the API once, then run the command for your target.
+
+```sh
+./build_libgodot.sh --no-target --host-release --update-api
+
+# iOS device
+./build_libgodot.sh --no-host --target ios --release
+
+# iOS Simulator
+./build_libgodot.sh --no-host --target ios --release --simulator
+
+# Android ARM64
+./build_libgodot.sh --no-host --target android --release --target-arch arm64
 ```
-cd samples/cpp_sample
-mkdir build
-cmake -S . -B build
-cd build
-./sample
-```
 
-### SwiftUI Sample
+These commands build individual libraries. To package the full mobile SDK,
+follow [Local release packaging](doc/CI.md#local-release-packaging).
 
-To test the SwiftUI sample, just open the ios_sample project in XCode 15.1+, build it and run on any iOS device. (iOS Simulator is not supported due to Godot limitations.)
+### Audio
 
-Note: You will need to select a development team in the XCode project to sign the application.
+Mobile builds include playback and omit microphone capture by default
+(`no-record`). For microphone support, pass `--with-recording` to
+`build_libgodot.sh` in a separate clean checkout. See
+[Mobile audio variants](doc/Audio-variants.md) for packaging and verification.
 
-### Android C++ SDK headers
+### Android C++ headers
 
-`build_godotcpp_android.sh` packages each ABI's library with its matching source
-and generated headers:
+`build_godotcpp_android.sh` packages each ABI with its matching static library,
+headers and ABI layout manifest:
 
 ```text
 godot-cpp-android/
@@ -83,7 +95,12 @@ godot-cpp-android/
     abi-layout.json
 ```
 
-Consumers must select the headers and library using the same `ANDROID_ABI`:
+Consumers must select the headers and library for the same `ANDROID_ABI`.
+Mixing ARM32 headers with ARM64 libraries can corrupt generated builtin-wrapper
+storage, so the package checks generated layouts and C++ sizes against the API
+dump.
+
+Use the same ABI directory for both paths in CMake.
 
 ```cmake
 set_target_properties(godot-cpp PROPERTIES
@@ -92,145 +109,24 @@ target_include_directories(godot-cpp INTERFACE
     "${LIBGODOT_CPP_DIR}/${ANDROID_ABI}/include")
 ```
 
-This replaces the shared top-level `include` directory used by earlier packages.
-Generated builtin wrappers contain architecture-dependent storage sizes; mixing
-ARM32 headers with ARM64 libraries can corrupt memory. Packaging checks compare
-each ABI's generated storage and C++ `sizeof` values with the selected API dump.
-The SDK uses single precision (`float_32` / `float_64`).
+## Continuous integration
 
-### iOS renderer policy
+The [build workflow](.github/workflows/libgodot_builds.yml) runs on pushes to
+`libgodot_47`, pull requests and manual dispatch. It builds a macOS editor to
+generate the API, then builds and packages the mobile libraries. The
+[contract checks](.github/workflows/libgodot_contract.yml) cover public headers,
+generated bindings and engine lifecycle on macOS.
 
-Device builds use Metal/Mobile. Simulator builds use OpenGL ES 3/Compatibility
-and explicitly set `metal=no`. Hosts must select the driver and rendering method
-before creating the engine instance:
+See [CI and artifact verification](doc/CI.md) for build manifests and checksums.
+Test rendering, input and lifecycle in the host app on each target device.
 
-| Target | Rendering driver | Rendering method | Native layer |
-| --- | --- | --- | --- |
-| iPhone/iPad device | `metal` | `mobile` | `CAMetalLayer` |
-| iOS Simulator | `opengl3` | `gl_compatibility` | `CAEAGLLayer` |
+## Credits
 
-`renderer-slices.json` accompanies packaged frameworks with binary hashes,
-architectures, Mach-O platform/minimum OS, linked frameworks and compiled driver
-evidence. Runtime remains `UNVERIFIED` until tested separately for each target.
-Simulator Compatibility results do not establish device Metal correctness or speed.
+Thanks to the Godot contributors for the engine and C++ bindings, and to
+[Migeran](https://github.com/migeran/libgodot) for the LibGodot implementation
+and embedding design. Migeran credits [Faolan-Rad’s LibGodot proposal](https://github.com/godotengine/godot/pull/72883)
+as the basis for host registration through GDExtension and changes to the build system.
 
-## Migeran LibGodot Design
-
-The core idea of the LibGodot feature is to build upon Godot's strong extension capabilities: its modularity, powerful type system and the GDExtension API.
-
-The main advantage of this approach is, that this way LibGodot may be used from any language that has a GDExtension binding (e.g. C++, Swift, Rust, Python, ... etc.), with only minimal changes to the binding.
-
-### Godot Instance Lifecycle Management
-
-The main class added by the LibGodot design is the GodotInstance:
-
-```cpp
-class GodotInstance : public Object {
-	GDCLASS(GodotInstance, Object);
-
-	static void _bind_methods();
-
-	bool started = false;
-
-public:
-	GodotInstance();
-	~GodotInstance();
-
-	bool start();
-	bool is_started();
-	bool iteration();
-	void shutdown();
-};
-```
-
-This class is made accessible over the GDExtension API. This class can be used to control a Godot instance.
-
-To actually create a Godot instance a new symbol is added to the GDExtension API:
-
-```cpp
-GDExtensionObjectPtr gdextension_create_godot_instance(int p_argc, char *p_argv[], GDExtensionInitializationFunction p_init_func);
-```
-
-This function can be used to create a new Godot instance and return a GodotInstance object reference to control it. Both samples show how easy it is to bind this function and then use the generated GDExtension API bindings with the returned GodotInstance object.
-
-To properly destroy a Godot instance the GDExtension API is extended by another symbol:
-
-```cpp
-typedef void (*GDExtensionInterfaceDestroyGodotInstance)(GDExtensionObjectPtr p_godot_instance);
-```
-
-This function is made available through the GDExtension API's getProcAddress mechanism.
-
-Note: Due to Godot's internal architecture (the use of global data structures and singletons) only one Godot instance may be created in a process.
-
-### Embedding Godot UI
-
-Note: UI embedding is currently implemented for Apple platforms. Please read the [Next Steps](#next-steps) section for more information on the status of other platforms. 
-
-To allow for embedding the Godot UI into a host process the host process needs to be able to pass the necessary data about a native surface where 
-Godot may render its contents. The form of this native surface is entirely platform and rendering backend specific.
-
-The Migeran LibGodot design adds the following types to Godot to allow this:
-
-* A new ``DisplayServerEmbedded`` implementation which uses externally provided native surfaces as its rendering targets.
-* A ``RenderingNativeSurface`` class and its associated platform specific subclasses, e.g. ``RenderingNativeSurfaceApple``.
-* The ``Window`` class is extended by a ``set_native_surface(Ref<RenderingNativeSurface>)`` method which allows specifying the rendering target of a Window in a typesafe, platform independent manner. It is even possible to change the rendering target of a Window dynamically during its lifecycle. 
-
-These classes are all exposed to the GDExtension API, so it is easy to use them from the host process.
-
-The ``DisplayServerEmbedded`` class also exposes methods that allow the injection of input events from the host process into the Godot instance.
-
-The RenderingNativeSurface class hierarchy has an additional function: provides a mechanism using the **Factory Method** design pattern to create compatible RenderingContextDrivers for a native surface.
-
-This allowed us to make the ``DisplayServerEmbedded`` class platform agnostic.
-
-We also refactored the other ``DisplayServer`` implementations to use ``RenderingNativeSurface`` during initialization.
-
-Since all these classes are exposed over the GDExtension API, these can be seamlessly used from any supported language with a GDExtension binding.
-
-### Rationale for RenderingNativeSurface Design
-
-For those who are familiar with Godot Engine internals: there was already a way to pass in platform specific native surface data (called ``WindowPlatformData``) during initialization.
-
-Why is this refactoring necessary to a full fledged reference counted object?
-
-* We chose reference counting because it makes it easier to use on the client side, no need to manage the lifecycle manually. Earlier versions of this PR used simple Godot Objects, but they required manual memory management which was error prone.
-
-* While on Apple platforms it is very easy to pass in a ``CAMetalLayer`` reference, and Metal (and thus MoltenVk) will happily render into it, other platforms impose way more restrictions.
-  * For example: On Windows and Linux a separate Vulkan instance and the use of external textures is required to render Godot on a separate thread from the host application's main renderer thread.
-  
-  * This is not just a theoretical option: We already implemented a prototype on Linux and Windows based on Godot 4.2, where the host process and Godot are using Vulkan External Textures to pass the rendered frames from Godot to the host process. We intend to upgrade and refactor this patch to the current version of the LibGodot patch.
-  
-  * To use External Textures a thread-safe queue has to be implemented between between the host process and Godot, and a reference-counted RenderingNativeSurface subclass would be an ideal place to implement it, e.g. ``RenderingNativeSurfaceVulkanExternalTextureWin32``.
-
-## Next Steps
-
-### Open for Discussion
-
-We are happy to discuss any part of the design, naming conventions, additional features ... etc.
-
-### Merging for Godot 4.3 as an Experimental Feature
-
-* We propose to merge the current LibGodot patch as an experimental feature in Godot 4.3, because it is already very usable in its current form for many use cases.
-
-### Godot 4.4 Developments
-
-During the Godot 4.4 development cycle additional features may be added, for Example:
-
-* Support for additional platforms for UI embedding: Android, Windows, Linux (both X11 and Wayland).
-* Support for OpenGL (Native / ANGLE) UI embedding on all platforms.
-* Add a Configuration API that can be used on startup instead of supplying command line parameters. 
-
-## Sponsors & Acknowledgements
-
-* Initial development sponsored by [Smirk Software](https://www.smirk.gg/)
-* Rebasing to Godot 4.3 and further development sponsored by [Xibbon Inc.](https://xibbon.com)
-
-* The GDExtension registration of the host process & build system changes were based on @Faolan-Rad's LibGodot PR: https://github.com/godotengine/godot/pull/72883
-
-## About the Authors
-
-This feature was implemented by [Migeran - Godot Engine & Robotics Experts](https://migeran.com).
-
-We are available for new software development projects in Robotics, Godot Engine, AR/VR and other domains. If you have any questions, you may [contact us through our website](https://migeran.com/contact).
-
+The SDK release uses the licenses included with
+[Godot](https://github.com/Preeternal/godot/blob/7e8d419ff9f365d57d00dad067d9c33f0438401a/LICENSE.txt)
+and [godot-cpp](https://github.com/migeran/godot-cpp/blob/ace561a285e8a2374e3d61457032d2e14afd5d03/LICENSE.md).
