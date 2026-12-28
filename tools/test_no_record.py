@@ -145,12 +145,15 @@ class NoRecordTest(unittest.TestCase):
                 archive.writestr(f"jni/{abi}/libgodot_android.so", fixture("android"))
         with tempfile.TemporaryDirectory() as tmp:
             package = Path(tmp) / "maven.zip"
-            expected = "4.7.2.preeternal.2"
-            for version in (expected, "4.7.2.preeternal.1-SNAPSHOT", "4.7.2.preeternal.1"):
+            expected = "4.8.0.preeternal.1-rc.1"
+            for version in (expected, expected + "-SNAPSHOT", "4.7.2.preeternal.2"):
                 prefix = f"com/migeran/libgodot/godot/{version}/godot-{version}"
                 with zipfile.ZipFile(package, "w") as archive:
                     archive.writestr(prefix + ".aar", aar.getvalue())
-                    archive.writestr(prefix + ".pom", f'<project xmlns="http://maven.apache.org/POM/4.0.0"><version>{version}</version></project>')
+                    archive.writestr(prefix + ".pom", (
+                        '<project xmlns="http://maven.apache.org/POM/4.0.0">'
+                        '<groupId>com.migeran.libgodot</groupId><artifactId>godot</artifactId>'
+                        f'<version>{version}</version></project>'))
                 if version == expected:
                     self.assertEqual(len(inspect_maven(package, expected)), 2)
                 else:

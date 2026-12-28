@@ -21,8 +21,8 @@ env:
   PYTHONHASHSEED: '0'
   LIBGODOT_AUDIO_VARIANT: ${{ inputs.audio_variant || 'no-record' }}
   ARTIFACT_SUFFIX: ${{ inputs.audio_variant == 'with-recording' && '-with-recording' || '-no-record' }}
-  GODOT_VERSION_STATUS: preeternal.2
-  GODOT_PUBLISH_VERSION: ${{ inputs.audio_variant == 'with-recording' && '4.7.2.preeternal.2-with-recording' || '4.7.2.preeternal.2' }}
+  GODOT_VERSION_STATUS: preeternal.1-rc.1
+  GODOT_PUBLISH_VERSION: ${{ inputs.audio_variant == 'with-recording' && '4.8.0.preeternal.1-rc.1-with-recording' || '4.8.0.preeternal.1-rc.1' }}
 
 jobs:
   host:
@@ -49,7 +49,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash -n build_libgodot.sh build_godotcpp_android.sh build_godotcpp_xcframework.sh
+          for script in build*.sh; do bash -n "$script"; done
+          python3 -B tools/test_package_android.py -v
           python3 tools/engine_config.py
           PYTHONDONTWRITEBYTECODE=1 python3 tools/test_ci_tools.py \
             ArtifactsTest.test_ndk_query_does_not_import_engine_dependencies -v
@@ -236,7 +237,7 @@ jobs:
           (
             cd godot
             scons p=macos arch=arm64 target=template_debug library_type=shared_library \
-              dev_build=no debug_symbols=no vulkan=yes use_volk=yes metal=yes \
+              disable_path_overrides=no dev_build=no debug_symbols=no vulkan=yes use_volk=yes metal=yes \
               accesskit=yes angle=no "cache_path=$GITHUB_WORKSPACE/.scons_cache" \
               redirect_build_objects=no
           ) 2>&1 | tee "$RESULTS/build.log"
@@ -321,15 +322,18 @@ jobs:
           set -euo pipefail
           case '${{ matrix.platform }}' in
             android)
-              flags='engine: platform=android arch=${{ matrix.arch }} target=template_release library_type=shared_library production=yes debug_symbols=yes separate_debug_symbols=yes optimize=speed_trace lto=none opengl3=yes vulkan=yes swappy=no; shared host API; --no-host'
+              flags='engine: platform=android arch=${{ matrix.arch }} target=template_release library_type=shared_library production=yes disable_path_overrides=no debug_symbols=yes separate_debug_symbols=yes optimize=speed_trace lto=none opengl3=yes vulkan=yes swappy=no; shared host API; --no-host'
               ;;
             ios)
-              flags='engine: platform=ios arch=arm64 target=template_release library_type=static_library production=yes optimize=speed_trace lto=full opengl3=yes vulkan=no metal=${{ matrix.metal }} sdl=yes builtin_sdl=yes ios_simulator=${{ matrix.simulator }}'
+              flags='engine: platform=ios arch=arm64 target=template_release library_type=static_library production=yes disable_path_overrides=no optimize=speed_trace lto=full opengl3=yes vulkan=no metal=${{ matrix.metal }} sdl=yes builtin_sdl=yes ios_simulator=${{ matrix.simulator }}'
               ;;
             macos)
-              flags='engine: platform=macos arch=arm64 target=template_debug library_type=shared_library dev_build=no debug_symbols=no vulkan=yes use_volk=yes metal=yes accesskit=yes angle=no'
+              flags='engine: platform=macos arch=arm64 target=template_debug library_type=shared_library disable_path_overrides=no dev_build=no debug_symbols=no vulkan=yes use_volk=yes metal=yes accesskit=yes angle=no'
               ;;
           esac
+          if [[ '${{ matrix.platform }}' != macos ]]; then
+            if [[ "$LIBGODOT_AUDIO_VARIANT" == no-record ]]; then flags+=' audio_input=no'; else flags+=' audio_input=yes'; fi
+          fi
           python3 tools/artifact_manifest.py "$RESULTS" --profile '${{ matrix.id }}' --flags "$flags"
 
       - uses: actions/cache/save@v6
@@ -355,8 +359,6 @@ jobs:
     timeout-minutes: 45
     env:
       JAVA_VERSION: '17'
-      SIGNING_DISABLED: 'true'
-      OSSRH_GROUP_ID: com.migeran.libgodot
     steps:
       - uses: actions/checkout@v7
         with:
@@ -426,8 +428,8 @@ jobs:
           set -euo pipefail
           ./build_godotcpp_android.sh --target template_release --target-arch-list 'arm64 arm32' \
             2>&1 | tee ci-results/android/godot-cpp.log
-          (cd godot/platform/android/java && ./gradlew --no-daemon :lib:assembleTemplateRelease \
-            -x :lib:compileGodotNativeLibsTemplateReleaseArm64) 2>&1 | tee ci-results/android/gradle.log
+          python3 tools/package_android.py "ci-results/android/libgodot-android${ARTIFACT_SUFFIX}.zip" \
+            2>&1 | tee ci-results/android/gradle.log
           cp godot/platform/android/java/lib/build/outputs/aar/godot-lib.template_release.aar ci-results/android/
           cp -a build/godot-cpp-android/release ci-results/android/godot-cpp-android
           ndk_version="$(python3 tools/engine_config.py)"
@@ -446,14 +448,6 @@ jobs:
           unzip -l ci-results/android/godot-lib.template_release.aar | tee ci-results/android/aar-files.txt
           grep -q 'jni/arm64-v8a/libgodot_android.so' ci-results/android/aar-files.txt
           grep -q 'jni/armeabi-v7a/libgodot_android.so' ci-results/android/aar-files.txt
-          maven_repo="$(mktemp -d)"
-          (
-            cd godot/platform/android/java
-            SIGNING_DISABLED=true OSSRH_GROUP_ID=com.migeran.libgodot PREBUILT_REPO="$maven_repo" \
-              ./gradlew --no-daemon :lib:publishTemplateReleasePublicationToPrebuiltRepoRepository \
-              -x :lib:compileGodotNativeLibsTemplateReleaseArm64
-          ) 2>&1 | tee ci-results/android/maven.log
-          (cd "$maven_repo" && zip -qr "$GITHUB_WORKSPACE/ci-results/android/libgodot-android${ARTIFACT_SUFFIX}.zip" .)
           (cd build/godot-cpp-android/release && zip -qr \
             "$GITHUB_WORKSPACE/ci-results/android/godot-cpp-android.zip" godot-cpp-android)
           if [[ "$LIBGODOT_AUDIO_VARIANT" == no-record ]]; then

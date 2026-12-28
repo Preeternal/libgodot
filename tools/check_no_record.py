@@ -37,13 +37,17 @@ def inspect(data: bytes, platform: str, name: str) -> dict:
             "playback_references": [token.rstrip(b"\0").decode() for token in PLAYBACK[platform]]}
 
 
-def inspect_aar(data: bytes, name: str) -> list:
+def aar_libraries(data: bytes, name: str) -> dict[str, bytes]:
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         libraries = sorted(n for n in archive.namelist() if n.startswith("jni/") and n.endswith("/libgodot_android.so"))
         expected = {"jni/arm64-v8a/libgodot_android.so", "jni/armeabi-v7a/libgodot_android.so"}
-        if set(libraries) != expected:
+        if libraries != sorted(expected):
             raise ValueError(f"{name}: expected ARM32 and ARM64 engine libraries, got {libraries}")
-        return [inspect(archive.read(n), "android", f"{name}!{n}") for n in libraries]
+        return {n: archive.read(n) for n in libraries}
+
+
+def inspect_aar(data: bytes, name: str) -> list:
+    return [inspect(binary, "android", f"{name}!{entry}") for entry, binary in aar_libraries(data, name).items()]
 
 
 def inspect_library(path: Path, platform: str) -> dict:
@@ -59,7 +63,7 @@ def inspect_library(path: Path, platform: str) -> dict:
     return inspect(data, platform, path.name)
 
 
-def inspect_maven(path: Path, version: str | None) -> list:
+def maven_aar(path: Path, version: str | None) -> bytes:
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
         aars = [n for n in names if n.endswith(".aar")]
@@ -72,9 +76,15 @@ def inspect_maven(path: Path, version: str | None) -> list:
         actual = pom.findtext("{*}version")
         if not actual or "SNAPSHOT" in actual or (version and actual != version):
             raise ValueError(f"Unexpected Maven POM version: {actual}; expected {version}")
-        if not aars[0].endswith(f"/godot/{actual}/godot-{actual}.aar"):
-            raise ValueError("Maven repository layout does not match the POM coordinate")
-        return inspect_aar(archive.read(aars[0]), aars[0])
+        prefix = f"com/migeran/libgodot/godot/{actual}/godot-{actual}"
+        if (pom.findtext("{*}groupId") != "com.migeran.libgodot" or pom.findtext("{*}artifactId") != "godot"
+                or poms[0] != prefix + ".pom" or aars[0] != prefix + ".aar"):
+            raise ValueError("Maven repository layout or POM does not match com.migeran.libgodot:godot")
+        return archive.read(aars[0])
+
+
+def inspect_maven(path: Path, version: str | None) -> list:
+    return inspect_aar(maven_aar(path, version), path.name)
 
 
 def main() -> None:

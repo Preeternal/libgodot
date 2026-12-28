@@ -60,7 +60,9 @@ class ArtifactsTest(unittest.TestCase):
             env = dict(os.environ, PATH=str(commands) + os.pathsep + os.environ["PATH"],
                        SDL_TEST_SYMBOLS=str(symbols), SDL_TEST_LINK_MARKER=str(marker),
                        LIBGODOT_AUDIO_VARIANT="with-recording")
-            exports = "0000 T _libgodot_create_godot_instance\n0000 T _libgodot_destroy_godot_instance\n"
+            exports = ("0000 T _libgodot_create_godot_instance\n"
+                       "0001 T _libgodot_create_godot_instance_with_logger\n"
+                       "0002 T _libgodot_destroy_godot_instance\n")
             metal = "0000 T __ZN26RenderingDeviceDriverMetal10initializeEv\n"
             metal += "0000 T __ZN27RenderingContextDriverMetal10initializeEv\n"
             sdl = ("SDL_IsTablet", "SDL_IsTV", "SDL_IsIPad", "SDL_IsAppleTV")
@@ -151,7 +153,7 @@ class ArtifactsTest(unittest.TestCase):
         # Host syntax only; a tiny JNI declaration fixture does not emulate an Android build.
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp)
-            stage_headers(ROOT / "godot", ROOT / "build/gdextension/gdextension_interface.h", output, True)
+            stage_headers(ROOT / "godot", ROOT / "libgodot_framework/libgodot/gdextension_interface.h", output, True)
             (output / "jni.h").write_text("typedef struct JNIEnv JNIEnv;\ntypedef void *jobject;\n")
             for compiler, language in (("clang", "c"), ("clang++", "c++")):
                 subprocess.run([compiler, "-I", str(output), "-Wall", "-Wextra", "-Werror",

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify device Metal and Simulator OpenGL evidence without claiming runtime support."""
+"""Verify Metal on devices and OpenGL ES on both slices without claiming runtime support."""
 
 import argparse
 import hashlib
@@ -11,7 +11,11 @@ import subprocess
 
 
 DRIVERS = ("RenderingDeviceDriverMetal", "RenderingContextDriverMetal")
-ENTRY_POINTS = {"_libgodot_create_godot_instance", "_libgodot_destroy_godot_instance"}
+ENTRY_POINTS = {
+    "_libgodot_create_godot_instance",
+    "_libgodot_create_godot_instance_with_logger",
+    "_libgodot_destroy_godot_instance",
+}
 POLICY = {
     "device": {"driver": "metal", "rendering_method": "mobile",
                "expected_build_flags": {"metal": True, "opengl3": True, "vulkan": False}},
@@ -94,25 +98,27 @@ def xcframework_record(directory: Path, required_slices=("device", "simulator"))
                 raise ValueError(f"Missing LibGodot exports in {identifier}/{arch}: {sorted(missing)}")
             minimum = build_version(command("otool", "-arch", arch, "-l", str(binary)), slice_name)
             dependencies = command("otool", "-arch", arch, "-L", str(binary))
-            backend_framework = "Metal" if slice_name == "device" else "OpenGLES"
-            if f"/{backend_framework}.framework/" not in dependencies or "/QuartzCore.framework/" not in dependencies:
-                raise ValueError(f"Missing linked {backend_framework}/QuartzCore framework: {identifier}/{arch}")
+            if minimum != "15.0":
+                raise ValueError(f"Expected iOS 15.0 deployment target in {identifier}/{arch}, got {minimum}")
+            backends = ("Metal", "OpenGLES") if slice_name == "device" else ("OpenGLES",)
+            for backend in backends:
+                if f"/{backend}.framework/" not in dependencies or "/QuartzCore.framework/" not in dependencies:
+                    raise ValueError(f"Missing linked {backend}/QuartzCore framework: {identifier}/{arch}")
+            # strip -x removes local GL methods. Retained C++ type identities
+            # plus EAGL/GL imports prove compiled GL code, not a successful frame.
+            types = command("strings", "-arch", arch, "-a", str(binary))
+            drivers = gl_drivers(types)
+            required_types = [str(len(name)) + name for name in drivers]
+            if not set(required_types).issubset(types.splitlines()):
+                raise ValueError(f"Missing compiled GL backend type identities: {identifier}/{arch}")
+            imports = command("nm", "-arch", arch, "-u", str(binary))
+            gl_call = "_glCheckFramebufferStatus" if drivers[0] == "DisplayServerEmbeddedIOS" else "_glGetError"
+            required_imports = ("_OBJC_CLASS_$_EAGLContext", "_OBJC_CLASS_$_CAEAGLLayer", gl_call)
+            if not set(required_imports).issubset(imports.split()):
+                raise ValueError(f"Missing EAGL/OpenGL imports: {identifier}/{arch}")
+            evidence = {"type_identities": required_types, "system_imports": list(required_imports)}
             if slice_name == "device":
-                evidence = {"defined_methods": driver_symbols(symbols, slice_name)}
-            else:
-                # strip -x removes local GL methods. Retained C++ type identities
-                # plus EAGL/GL imports prove compiled GL code, not a successful frame.
-                types = command("strings", "-arch", arch, "-a", str(binary))
-                drivers = gl_drivers(types)
-                required_types = [str(len(name)) + name for name in drivers]
-                if not set(required_types).issubset(types.splitlines()):
-                    raise ValueError(f"Missing compiled GL backend type identities: {identifier}/{arch}")
-                imports = command("nm", "-arch", arch, "-u", str(binary))
-                gl_call = "_glCheckFramebufferStatus" if drivers[0] == "DisplayServerEmbeddedIOS" else "_glGetError"
-                required_imports = ("_OBJC_CLASS_$_EAGLContext", "_OBJC_CLASS_$_CAEAGLLayer", gl_call)
-                if not set(required_imports).issubset(imports.split()):
-                    raise ValueError(f"Missing EAGL/OpenGL imports: {identifier}/{arch}")
-                evidence = {"type_identities": required_types, "system_imports": list(required_imports)}
+                evidence["defined_methods"] = driver_symbols(symbols, slice_name)
             result.append({"slice": slice_name, "identifier": identifier, "architecture": arch,
                            "minimum_os": minimum, "binary_sha256": digest(binary),
                            **POLICY[slice_name], "compiled_evidence": evidence,

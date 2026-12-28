@@ -11,13 +11,15 @@ uses the SDK, see [Preeternal/react-native-godot](https://github.com/Preeternal/
 
 ## Choosing a version
 
-For Godot 4.7.2, download the [SDK release](https://github.com/Preeternal/libgodot/releases/tag/4.7.2.preeternal.2)
-or build from the same tag using the commands below. The maintenance branch is
-`libgodot_47`.
+The `libgodot_48` branch targets Godot 4.8. It is under validation.
+On Apple platforms, `libgodot_create_godot_instance` now takes three arguments.
+Hosts using the five-argument API must resolve
+`libgodot_create_godot_instance_with_logger` before switching SDKs.
+Both use `libgodot_destroy_godot_instance`. Android keeps its JNI entry point.
 
-The `libgodot_48` branch is for the 4.8 port. It still pins the 4.7.2 engine
-and bindings while work on the [4.8 engine branch](https://github.com/Preeternal/godot/tree/libgodot-4.8)
-is pending.
+For Godot 4.7.2, download the [SDK release](https://github.com/Preeternal/libgodot/releases/tag/4.7.2.preeternal.2)
+or use the tag `4.7.2.preeternal.2` in the clone command below and follow the
+instructions at that tag. The maintenance branch is `libgodot_47`.
 
 ## Getting the source
 
@@ -25,16 +27,19 @@ The mobile build uses two of the four submodules listed in [.gitmodules](.gitmod
 The commands below use HTTPS for both, overriding the engine’s SSH URL locally.
 
 ```sh
-git clone --branch 4.7.2.preeternal.2 https://github.com/Preeternal/libgodot.git
+git clone --branch libgodot_48 https://github.com/Preeternal/libgodot.git
 cd libgodot
 git config submodule.godot.url https://github.com/Preeternal/godot.git
 git submodule update --init godot godot-cpp
 git submodule status godot godot-cpp
 ```
 
-The release pins [Preeternal/godot](https://github.com/Preeternal/godot) at
-`7e8d419ff9` and [migeran/godot-cpp](https://github.com/migeran/godot-cpp)
-at `ace561a`. The build generates bindings from the pinned engine’s API.
+The 4.8 branch pins [Preeternal/godot](https://github.com/Preeternal/godot)
+at `e43d1d06ae` and [Preeternal/godot-cpp](https://github.com/Preeternal/godot-cpp)
+at Migeran’s `ace561a285` for binding teardown between engine instances.
+The build generates bindings from the pinned engine’s API.
+Existing clones can pick up the new remote with `git submodule sync -- godot-cpp`
+before updating submodules.
 
 ## SDK packages
 
@@ -127,6 +132,6 @@ Thanks to the Godot contributors for the engine and C++ bindings, and to
 and embedding design. Migeran credits [Faolan-Rad’s LibGodot proposal](https://github.com/godotengine/godot/pull/72883)
 as the basis for host registration through GDExtension and changes to the build system.
 
-The SDK release uses the licenses included with
-[Godot](https://github.com/Preeternal/godot/blob/7e8d419ff9f365d57d00dad067d9c33f0438401a/LICENSE.txt)
-and [godot-cpp](https://github.com/migeran/godot-cpp/blob/ace561a285e8a2374e3d61457032d2e14afd5d03/LICENSE.md).
+This branch uses the licenses included with
+[Godot](https://github.com/Preeternal/godot/blob/e43d1d06aedaece8409ac861f1f678421861f174/LICENSE.txt)
+and [godot-cpp](https://github.com/Preeternal/godot-cpp/blob/ace561a285e8a2374e3d61457032d2e14afd5d03/LICENSE.md).

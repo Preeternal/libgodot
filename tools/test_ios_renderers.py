@@ -23,7 +23,9 @@ GL = ("0000 t __ZN14GLManagerApple10initializeEv\n"
       "0001 T __ZN15RasterizerGLES310initializeEv\n")
 GL_48 = ("0000 t __ZN24DisplayServerEmbeddedIOS22gl_window_make_currentEi\n"
          "0001 T __ZN15RasterizerGLES310initializeEv\n")
-EXPORTS = "0000 T _libgodot_create_godot_instance\n0001 T _libgodot_destroy_godot_instance\n"
+EXPORTS = ("0000 T _libgodot_create_godot_instance\n"
+           "0001 T _libgodot_create_godot_instance_with_logger\n"
+           "0002 T _libgodot_destroy_godot_instance\n")
 
 
 class IosRendererTest(unittest.TestCase):
@@ -67,6 +69,7 @@ class IosRendererTest(unittest.TestCase):
                 flags = json.loads(log.read_text())
                 self.assertIn("metal=no" if simulator else "metal=yes", flags)
                 self.assertNotIn("metal=yes" if simulator else "metal=no", flags)
+                self.assertIn("disable_path_overrides=no", flags)
                 self.assertIn("opengl3=yes", flags)
                 self.assertIn("vulkan=no", flags)
                 self.assertIn("audio_input=yes" if recording else "audio_input=no", flags)
@@ -114,6 +117,7 @@ class IosRendererTest(unittest.TestCase):
             info = directory / "Info.plist"
             info.write_bytes(plistlib.dumps({"AvailableLibraries": libraries}))
             bad_symbols = False
+            minimum = "15.0"
             bad_platform = False
             bad_dependencies = False
             exports = EXPORTS
@@ -129,10 +133,10 @@ class IosRendererTest(unittest.TestCase):
                         return f"_OBJC_CLASS_$_EAGLContext\n_OBJC_CLASS_$_CAEAGLLayer\n{gl_import}\n"
                     return exports + (GL if simulator else METAL)
                 if args[0] == "strings":
-                    return "" if bad_symbols else gl_types
+                    return "" if bad_symbols and not simulator else gl_types
                 if args[-2] == "-l":
                     platform = "2" if bad_platform or not simulator else "7"
-                    return f"cmd LC_BUILD_VERSION\n platform {platform}\n minos 15.0\n sdk 26.5\n"
+                    return f"cmd LC_BUILD_VERSION\n platform {platform}\n minos {minimum}\n sdk 26.5\n"
                 return ("" if bad_dependencies else
                         "/System/Library/Frameworks/Metal.framework/Metal\n"
                         "/System/Library/Frameworks/OpenGLES.framework/OpenGLES\n"
@@ -143,9 +147,11 @@ class IosRendererTest(unittest.TestCase):
                 self.assertEqual({row["slice"] for row in result["slices"]}, {"device", "simulator"})
                 self.assertTrue(all(row["minimum_os"] == "15.0" for row in result["slices"]))
                 self.assertTrue(all(row["runtime"] == "UNVERIFIED" for row in result["slices"]))
-                exports = EXPORTS.replace("T _libgodot_destroy", "U _libgodot_destroy")
-                with self.assertRaisesRegex(ValueError, "Missing LibGodot exports"):
-                    xcframework_record(directory)
+                for line in EXPORTS.splitlines():
+                    name = line.split()[-1]
+                    exports = EXPORTS.replace(line, " U " + name)
+                    with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Missing LibGodot exports.*" + name):
+                        xcframework_record(directory)
                 exports = EXPORTS
                 gl_types = "24DisplayServerEmbeddedIOS\n15RasterizerGLES3\n"
                 with self.assertRaisesRegex(ValueError, "Missing EAGL"):
@@ -156,6 +162,10 @@ class IosRendererTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Missing compiled GL"):
                     xcframework_record(directory)
                 bad_symbols = False
+                minimum = "16.0"
+                with self.assertRaisesRegex(ValueError, "deployment target"):
+                    xcframework_record(directory)
+                minimum = "15.0"
                 bad_platform = True
                 with self.assertRaisesRegex(ValueError, "platform/deployment"):
                     xcframework_record(directory)

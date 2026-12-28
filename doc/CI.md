@@ -33,7 +33,7 @@ from other workflows or repositories are not reused automatically.
 - Per-ABI godot-cpp headers and builtin storage sizes, checked against the API
   dump with NDK C/C++ syntax checks.
 - iOS architecture, public SDL device functions and definitions for any
-  referenced iOS helpers. Check Metal on devices and OpenGL ES 3 on Simulator.
+  referenced iOS helpers. Check Metal on devices and OpenGL ES 3 on Simulator archives.
 - Final XCFramework architecture/platform metadata, deployment targets,
   exported LibGodot entry points, framework dependencies and binary hashes.
 - Public C headers, generated bindings, drawable contracts, instance cleanup
@@ -42,12 +42,21 @@ from other workflows or repositories are not reused automatically.
 - For no-record mobile builds, absence of microphone API references and retained
   audio output references in native libraries and final packages.
 
-The iOS framework loads archive members reachable from the LibGodot create
-and destroy symbols. These linker roots keep both functions available to
-hosts that resolve them at runtime. Loading every archive member also pulls
+The iOS framework links from three roots used by dynamic hosts. The standard
+`libgodot_create_godot_instance` takes three arguments. Hosts that pass a log
+callback and context must resolve `libgodot_create_godot_instance_with_logger`.
+Both use `libgodot_destroy_godot_instance`. The package check requires all three
+exports after stripping. Loading every archive member also pulls
 in unused SDL HID, HarfBuzz and ICU code with unresolved dependencies.
-The Simulator check recognizes both the 4.7 GL manager and the 4.8 embedded
-display server. After stripping, it checks type names and EAGL/GL imports.
+Mobile templates and the macOS lifecycle test set `disable_path_overrides=no`.
+Only pass trusted launch arguments. Android hosts select an asset directory
+with `--path` and iOS hosts select a bundled pack with `--main-pack`.
+
+After stripping, both engine slices must target iOS 15.0 and retain GLES
+type names, EAGL/GL imports and framework dependencies. The device slice must
+also retain Metal driver methods. The macOS lifecycle host runs each scenario
+in a separate process and checks its own success marker (`reject`, `unstarted`,
+`stop`, `destroy`, `recreate`, `recover`).
 
 GPU rendering, input and lifecycle behavior must also be tested in consumer
 applications on the relevant devices and renderers. Compilation and package
@@ -92,6 +101,22 @@ run the producers and consumers together rather than mixing attempts.
 
 Failed jobs retain logs and may upload incomplete diagnostics without a
 manifest. Such uploads are not complete binary packages.
+
+## Android Maven ZIP
+
+Local release builds and CI call [package_android.py](../tools/package_android.py)
+after staging both native ABIs. Godot 4.8 provides a `templateRelease`
+publication. The SDK passes [an init script](../tools/prebuilt.init.gradle)
+only to this Gradle invocation to set the `:lib` coordinates, add a temporary
+file repository and disable signing for this local ZIP. No remote publish
+task is selected. The pinned project registers an ARM64 native build task by
+default. Excluding that task preserves the engine libraries built with the SDK
+flags. SCons must still be on PATH during Gradle configuration.
+
+Before copying the ZIP, the packager checks the POM, Maven paths, version and
+both ARM library entries. The published AAR must match the assembled AAR byte
+for byte. The [audio checks](Audio-variants.md) run separately for no-record.
+Only the release packaging path has been adapted to 4.8.
 
 ## Local release packaging
 

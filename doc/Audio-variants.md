@@ -37,12 +37,12 @@ Use separate clean build checkouts when producing both variants: intermediate
 engine and framework paths are shared, and every Simulator archive discovered
 by the packager must match the selected variant.
 
-The Maven publication version is explicit, without the automatic `SNAPSHOT`
-suffix: the default coordinate is
-`com.migeran.libgodot:godot:4.7.2.preeternal.2`, or
-`4.7.2.preeternal.2-with-recording` for the recording-capable variant.
-`GODOT_PUBLISH_VERSION` overrides the base packaging version. Use a new version
-for changed binaries; do not replace previously published release assets.
+The default Maven candidate is
+`com.migeran.libgodot:godot:4.8.0.preeternal.1-rc.1`.
+Local release packaging accepts a `GODOT_PUBLISH_VERSION` base starting with
+`4.8.0.` and rejects `SNAPSHOT` and pre-suffixed versions. The script appends
+`-with-recording` only for the recording-capable variant. Choose a new
+coordinate for changed binaries and keep existing releases immutable.
 
 ## Validation
 
@@ -63,7 +63,7 @@ python3 tools/check_no_record.py --platform ios \
 
 python3 tools/check_no_record.py --platform android \
   --maven-zip build/prebuilt/release/no-record/libgodot-android-no-record.zip \
-  --maven-version 4.7.2.preeternal.2 \
+  --maven-version 4.8.0.preeternal.1-rc.1 \
   --manifest build/android-no-record-audit.json
 ```
 

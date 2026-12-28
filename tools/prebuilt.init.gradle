@@ -1,0 +1,20 @@
+// Only the SDK packager passes this init script. Keep Godot's own publishing setup intact.
+import org.gradle.plugins.signing.Sign
+
+gradle.beforeProject { project ->
+    if (project.path != ':lib') {
+        return
+    }
+
+    // publish-module.gradle reads these properties when creating templateRelease.
+    // Root settings can come from local.properties instead of the environment.
+    project.ext.ossrhGroupId = System.getenv('OSSRH_GROUP_ID')
+    project.ext.PUBLISH_VERSION = System.getenv('GODOT_PUBLISH_VERSION')
+    project.pluginManager.withPlugin('maven-publish') {
+        project.publishing.repositories.maven {
+            name = 'prebuiltRepo'
+            url = new File(System.getenv('PREBUILT_REPO')).toURI()
+        }
+    }
+    project.tasks.withType(Sign).configureEach { enabled = false }
+}

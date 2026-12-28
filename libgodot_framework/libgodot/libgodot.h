@@ -55,22 +55,38 @@ typedef void (*LogCallbackFunction)(LogCallbackData p_data, const char *p_log_me
  * @since 4.6
  *
  * Creates a new Godot instance.
+ * Call on the main thread. Only one instance may be active at a time.
+ * On macOS, a headless host can create another instance after destruction
+ * returns. Resolve method binds again and never reuse previous engine objects.
+ * On Linux and Windows, use a fresh process after each setup attempt.
  *
  * @param p_argc The number of command line arguments.
  * @param p_argv The C-style array of command line arguments.
  * @param p_init_func GDExtension initialization function of the host application.
- * @param p_log_func Initialization log function, called with log message c string.
- * @param p_log_data User data passed to p_log_func.
  *
  * @return A pointer to created \ref GodotInstance GDExtension object or nullptr if there was an error.
  */
-LIBGODOT_API GDExtensionObjectPtr libgodot_create_godot_instance(int p_argc, char *p_argv[], GDExtensionInitializationFunction p_init_func, LogCallbackFunction p_log_func, LogCallbackData p_log_data);
+LIBGODOT_API GDExtensionObjectPtr libgodot_create_godot_instance(int p_argc, char *p_argv[], GDExtensionInitializationFunction p_init_func);
+
+/**
+ * @name libgodot_create_godot_instance_with_logger
+ *
+ * Same as \ref libgodot_create_godot_instance, with a host logger installed before setup.
+ * Hosts using the former five-argument create must switch to this symbol.
+ * Do not call lifecycle methods from log callbacks.
+ *
+ * @param p_log_func Optional log callback. May run on worker threads. The message is valid only during the call.
+ * @param p_log_data Borrowed callback context. Keep it valid until creation fails or destruction returns.
+ *
+ * @return A pointer to created \ref GodotInstance GDExtension object or nullptr if there was an error.
+ */
+LIBGODOT_API GDExtensionObjectPtr libgodot_create_godot_instance_with_logger(int p_argc, char *p_argv[], GDExtensionInitializationFunction p_init_func, LogCallbackFunction p_log_func, LogCallbackData p_log_data);
 
 /**
  * @name libgodot_destroy_godot_instance
  * @since 4.6
  *
- * Destroys an existing Godot instance.
+ * Stops and destroys the current instance. Passing nullptr has no effect.
  *
  * @param p_godot_instance The reference to the GodotInstance object to destroy.
  *

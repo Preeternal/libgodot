@@ -127,7 +127,8 @@ def main() -> None:
         "maven_version": os.environ.get("GODOT_PUBLISH_VERSION"),
         "build_scripts_sha256": {name: digest(ROOT / name) for name in
             ("build_libgodot.sh", "build_libgodot_xcframework.sh", "build_godotcpp_android.sh",
-             "build_godotcpp_xcframework.sh", "build_prebuilt_release.sh", "tools/prepare_godotcpp_api.py",
+             "build_godotcpp_xcframework.sh", "build_prebuilt_release.sh", "tools/package_android.py",
+             "tools/prebuilt.init.gradle", "tools/prepare_godotcpp_api.py",
              "tools/check_android_cpp_abi.py", "tools/check_ios_renderers.py", "tools/check_no_record.py")},
         "contract_sha256": contract,
         "debug_symbols": "See file inventory: Android unstripped native libraries; iOS framework dSYM directories",

@@ -82,7 +82,7 @@ public:
         if (!is_open()) {
             return nullptr;
         }
-        GDExtensionObjectPtr instance = func_libgodot_create_godot_instance(p_argc, p_argv, p_init_func, nullptr, nullptr);
+        GDExtensionObjectPtr instance = func_libgodot_create_godot_instance(p_argc, p_argv, p_init_func);
         if (instance == nullptr) {
             return nullptr;
         }
@@ -116,7 +116,7 @@ int main(int argc, char **argv) {
     }
     argvs.push_back(nullptr);
 
-    godot::GodotInstance *instance = libgodot.create_godot_instance(argvs.size(), argvs.data());
+    godot::GodotInstance *instance = libgodot.create_godot_instance(static_cast<int>(args.size()), argvs.data());
     if (instance == nullptr) {
         fprintf(stderr, "Error creating Godot instance\n");
         return EXIT_FAILURE;

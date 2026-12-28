@@ -30,8 +30,6 @@ library_type="auto"
 profiler_type=""
 audio_variant="${LIBGODOT_AUDIO_VARIANT:-no-record}"
 
-angle_libs="$BASE_DIR/ANGLE"
-
 case "$host_system" in
     Linux)
         host_platform="linuxbsd"
@@ -125,6 +123,8 @@ case "$audio_variant" in
 esac
 
 if [[ "$target_platform" == ios || "$target_platform" == android ]]; then
+    # Embedded hosts select a trusted asset directory (--path) or bundled project (--main-pack).
+    target_build_options="$target_build_options disable_path_overrides=no"
     if [[ "$audio_variant" == no-record ]]; then
         # Fail before any build: older pins silently ignore unknown SCons options.
         if ! grep -q 'BoolVariable("audio_input"' "$GODOT_DIR/SConstruct"; then
@@ -156,7 +156,7 @@ fi
 
 if [ "$target_platform" = "android" ]
 then
-    target_build_options="$target_build_options vulkan=yes angle_libs=$angle_libs"
+    target_build_options="$target_build_options vulkan=yes"
     target="template_release"
     if [ "$library_type" = "auto" ]
     then
@@ -209,9 +209,6 @@ if [ $dev_build -eq 1 ]
 then
     target_build_options="$target_build_options dev_build=yes lto=none"
     target_godot_suffix="$target_godot_suffix.dev"
-    angle_libs="$angle_libs/debug"
-else
-    angle_libs="$angle_libs/release"
 fi
 
 if [ "$profiler_type" = "tracy" ]
