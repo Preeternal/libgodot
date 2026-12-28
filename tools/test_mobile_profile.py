@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Regression checks for release selection, identities and binary evidence."""
+
+import itertools
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+import artifact_manifest
+from check_android_renderers import METHODS, driver_methods
+from mobile_profile import flags, maven_version, profile, suffix
+
+ROOT = Path(__file__).resolve().parents[1]
+BASE = "4.8.0.preeternal.1-rc.1"
+
+
+class MobileProfileTest(unittest.TestCase):
+    def test_release_combinations(self):
+        versions = set()
+        for platform, modern in (("android", "vulkan"), ("ios", "metal")):
+            ids, suffixes = set(), set()
+            for graphics, optimize, audio in itertools.product(
+                    ("standard", "gles", modern), ("speed_trace", "size"), ("no-record", "with-recording")):
+                options = {f"LIBGODOT_{platform.upper()}_GRAPHICS": graphics,
+                           "LIBGODOT_OPTIMIZE": optimize, "LIBGODOT_AUDIO_VARIANT": audio}
+                with self.subTest(options), mock.patch.dict(os.environ, options, clear=True):
+                    selected = profile(platform)
+                    ids.add(selected["id"])
+                    suffixes.add(suffix(platform))
+                    self.assertEqual(selected["audio_input"], audio == "with-recording")
+                    args = dict(arg.split("=") for arg in flags(platform).split())
+                    self.assertEqual(args["optimize"], optimize)
+                    self.assertEqual(args["opengl3"], "no" if graphics == modern else "yes")
+                    self.assertEqual(args[modern], "no" if graphics == "gles" else "yes")
+                    self.assertEqual(args.get("rendering_device", "yes"), "no" if graphics == "gles" else "yes")
+                    self.assertNotIn("optimize=", flags(platform, release=False))
+                    if platform == "android":
+                        self.assertEqual(args["lto"], "none")
+                        versions.add(maven_version(BASE))
+                    else:
+                        self.assertEqual(args["lto"], "full")
+                        self.assertEqual(args["vulkan"], "no")
+                        self.assertIn("opengl3=yes vulkan=no metal=no", flags("ios", True))
+                        self.assertIn("optimize=" + optimize, flags("ios", True))
+                        self.assertEqual(maven_version(BASE), BASE + ("" if optimize == "speed_trace" else "-standard-size")
+                                         + ("" if audio == "no-record" else "-with-recording"))
+            self.assertEqual(len(ids), 12)
+            self.assertEqual(len(suffixes), 12)
+            self.assertIn("-no-record", suffixes)
+            self.assertIn("-with-recording", suffixes)
+        self.assertEqual(len(versions), 12)
+        self.assertIn(BASE, versions)
+        self.assertIn(BASE + "-with-recording", versions)
+
+    def test_release_plan(self):
+        env = {key: value for key, value in os.environ.items() if not key.startswith("LIBGODOT_")}
+        env["GODOT_PUBLISH_VERSION"] = BASE
+
+        def plan(*args, **options):
+            return subprocess.run([ROOT / "build_prebuilt_release.sh", "--plan", *args],
+                                  capture_output=True, text=True, env={**env, **options})
+
+        result = plan()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("release/no-record", result.stdout)
+        result = plan("--platform", "android", LIBGODOT_ANDROID_GRAPHICS="gles", LIBGODOT_OPTIMIZE="size")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("release/android-gles-size-no-record", result.stdout)
+        self.assertIn(BASE + "-gles-size", result.stdout)
+        self.assertNotIn("iOS", result.stdout)
+        result = plan("--platform", "ios", LIBGODOT_IOS_GRAPHICS="metal", LIBGODOT_AUDIO_VARIANT="with-recording")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("release/ios-metal-speed_trace-with-recording", result.stdout)
+        self.assertNotIn("com.migeran", result.stdout)
+        for bad in (dict(LIBGODOT_ANDROID_GRAPHICS="metal"), dict(LIBGODOT_IOS_GRAPHICS="angle"),
+                    dict(LIBGODOT_OPTIMIZE="fast"), dict(LIBGODOT_AUDIO_VARIANT="silent"),
+                    dict(GODOT_PUBLISH_VERSION=BASE + "-gles-size")):
+            with self.subTest(bad):
+                self.assertNotEqual(plan(**bad).returncode, 0)
+
+    def test_android_requires_embedded_window_and_driver(self):
+        symbols = {name: "".join(f"0000 t {method}()\n" for method in methods) for name, methods in METHODS.items()}
+        both = "".join(symbols.values())
+        self.assertEqual(len(driver_methods(both, METHODS)), 4)
+        for name, text in symbols.items():
+            self.assertEqual(len(driver_methods(text, [name])), 2)
+            for wrong in (both, text.replace(" t ", " U "), text.splitlines()[0]):
+                with self.assertRaisesRegex(ValueError, name if wrong != both else "Unexpected"):
+                    driver_methods(wrong, [name])
+
+    def test_manifest_rejects_other_graphics_or_optimization(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(artifact_manifest, "revisions", return_value={}), \
+                mock.patch.dict(os.environ, {"LIBGODOT_AUDIO_VARIANT": "with-recording"}, clear=True):
+            path = Path(tmp)
+            manifest = {"profile": "android-arm32", "mobile_profiles": {"android": profile("android")},
+                        "audio_variant": "with-recording", "files": {}, "run": {}, "revisions": {}}
+            (path / "artifacts-manifest.json").write_text(json.dumps(manifest))
+            artifact_manifest.verify(path)
+            for option in (dict(LIBGODOT_ANDROID_GRAPHICS="gles"), dict(LIBGODOT_OPTIMIZE="size")):
+                with mock.patch.dict(os.environ, option), self.assertRaisesRegex(ValueError, "mobile profiles"):
+                    artifact_manifest.verify(path)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 from engine_config import ndk_version
+import mobile_profile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,11 +39,13 @@ def inventory(directory: Path) -> dict:
 
 def audio_variant(profile: str) -> str:
     if profile.startswith(("android", "ios")):
-        variant = os.environ.get("LIBGODOT_AUDIO_VARIANT", "no-record")
-        if variant not in ("no-record", "with-recording"):
-            raise ValueError(f"Unknown audio variant: {variant}")
-        return variant
+        return mobile_profile.audio_variant()
     return "standard"
+
+
+def profiles(stage):
+    return {platform: mobile_profile.profile(platform) for platform in mobile_profile.GRAPHICS
+            if stage.startswith(platform) or stage == "android-ios-local"}
 
 
 def check_audio_audits(directory: Path, profile: str) -> None:
@@ -73,6 +76,9 @@ def verify(directory: Path) -> dict:
         check_audio_audits(directory, manifest["profile"])
     elif manifest.get("audio_variant") and manifest["audio_variant"] != audio_variant(manifest["profile"]):
         raise ValueError("Artifact audio variant does not match the selected build")
+    selected = profiles(manifest.get("profile", ""))
+    if selected and manifest.get("mobile_profiles") != selected:
+        raise ValueError("Artifact mobile profiles do not match the selected build")
     return manifest
 
 
@@ -122,18 +128,21 @@ def main() -> None:
         "revisions": revisions(), "run": {key: os.environ.get(key) for key in
             ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_SHA", "GITHUB_REPOSITORY")},
         "version": version, "build_flags": args.flags, "tools": tools,
-        "audio_variant": variant,
+        "audio_variant": variant, "mobile_profiles": profiles(args.profile),
         "audio_capabilities": {"playback": True, "microphone_capture": variant != "no-record"},
-        "maven_version": os.environ.get("GODOT_PUBLISH_VERSION"),
+        "maven_version": os.environ.get("GODOT_PUBLISH_VERSION") if args.profile.startswith("android") else None,
         "build_scripts_sha256": {name: digest(ROOT / name) for name in
             ("build_libgodot.sh", "build_libgodot_xcframework.sh", "build_godotcpp_android.sh",
              "build_godotcpp_xcframework.sh", "build_prebuilt_release.sh", "tools/package_android.py",
+             "tools/mobile_profile.py", "tools/check_android_renderers.py", "tools/check_elf_alignment.py",
              "tools/prebuilt.init.gradle", "tools/prepare_godotcpp_api.py",
              "tools/check_android_cpp_abi.py", "tools/check_ios_renderers.py", "tools/check_no_record.py")},
         "contract_sha256": contract,
         "debug_symbols": "See file inventory: Android unstripped native libraries; iOS framework dSYM directories",
         "files": inventory(args.directory),
     }
+    if args.profile in ("android-local", "android-package", "android-ios-local"):
+        manifest["android_renderer_evidence"] = json.loads((args.directory / "android-renderers.json").read_text())
     if args.profile.startswith("ios") or (args.directory / "renderer-slices.json").is_file():
         evidence = "renderer-slices.json" if (args.directory / "renderer-slices.json").is_file() else "renderer-manifest.json"
         manifest["renderer_evidence"] = json.loads((args.directory / evidence).read_text())

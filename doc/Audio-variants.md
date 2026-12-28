@@ -30,7 +30,9 @@ disables the output driver. The public extension API remains available, but
 attempting to activate audio input in a no-record build returns
 `ERR_UNAVAILABLE`. Record-capable iOS session settings fall back to Playback.
 
-Packages are written to `build/prebuilt/release/<variant>`. Engine archive
+For the default graphics and optimization, combined packages go to
+`build/prebuilt/release/<variant>`. See [mobile profiles](CI.md#mobile-release-profiles)
+for other directories and Maven suffixes. Engine archive
 names contain `-no-record` or `-with-recording`; the XCFramework's internal
 name remains `libgodot.xcframework`. C++ binding archive names are unchanged.
 Use separate clean build checkouts when producing both variants: intermediate

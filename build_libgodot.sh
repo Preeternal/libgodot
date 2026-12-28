@@ -115,8 +115,6 @@ do
     shift
 done
 
-target_build_options="$target_build_options opengl3=yes"
-
 case "$audio_variant" in
     no-record|with-recording) ;;
     *) echo "Unsupported LIBGODOT_AUDIO_VARIANT: $audio_variant" >&2; exit 1 ;;
@@ -135,18 +133,23 @@ if [[ "$target_platform" == ios || "$target_platform" == android ]]; then
     else
         target_build_options="$target_build_options audio_input=yes"
     fi
+    profile_args=(flags "$target_platform")
+    if [[ "$simulator" == 1 ]]; then profile_args+=(--simulator); fi
+    if [[ "$debug" == 1 || "$dev_build" == 1 ]]; then profile_args+=(--debug); fi
+    mobile_flags=$(python3 "$BASE_DIR/tools/mobile_profile.py" "${profile_args[@]}")
+    target_build_options="$target_build_options $mobile_flags"
+else
+    target_build_options="$target_build_options opengl3=yes"
 fi
 
 if [ "$target_platform" = "ios" ]
 then
     target="template_release"
-    target_build_options="$target_build_options vulkan=no sdl=yes builtin_sdl=yes library_type=static_library"
+    target_build_options="$target_build_options sdl=yes builtin_sdl=yes library_type=static_library"
     lib_suffix="a"
     if [ $simulator -eq 1 ]
     then
-        target_build_options="$target_build_options ios_simulator=true metal=no"
-    else
-        target_build_options="$target_build_options metal=yes"
+        target_build_options="$target_build_options ios_simulator=true"
     fi
     if [ "$target_arch" = "" ]
     then
@@ -156,7 +159,6 @@ fi
 
 if [ "$target_platform" = "android" ]
 then
-    target_build_options="$target_build_options vulkan=yes"
     target="template_release"
     if [ "$library_type" = "auto" ]
     then
@@ -229,8 +231,8 @@ then
     then
         # Keep symbols for crash symbolication, but let Gradle strip them from the
         # distributed AAR and emit a separate native-symbols archive instead.
-        target_build_options="$target_build_options debug_symbols=yes separate_debug_symbols=yes optimize=speed_trace lto=none"
-    else
+        target_build_options="$target_build_options debug_symbols=yes separate_debug_symbols=yes"
+    elif [ "$target_platform" != "ios" ]; then
         target_build_options="$target_build_options optimize=speed_trace lto=full"
     fi
 fi

@@ -6,6 +6,21 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      android_graphics:
+        description: Android drivers (standard includes GLES and Vulkan)
+        type: choice
+        default: standard
+        options: [standard, gles, vulkan]
+      ios_graphics:
+        description: iPhone drivers (standard includes Metal and GLES, Simulator always uses GLES)
+        type: choice
+        default: standard
+        options: [standard, gles, metal]
+      optimization:
+        description: Mobile engine optimization
+        type: choice
+        default: speed_trace
+        options: [speed_trace, size]
       audio_variant:
         description: Mobile audio variant (playback is enabled in both)
         type: choice
@@ -19,10 +34,13 @@ env:
   SCONS_VERSION: 4.10.1
   SCONS_CACHE: ${{ github.workspace }}/.scons_cache
   PYTHONHASHSEED: '0'
+  LIBGODOT_ANDROID_GRAPHICS: ${{ inputs.android_graphics || 'standard' }}
+  LIBGODOT_IOS_GRAPHICS: ${{ inputs.ios_graphics || 'standard' }}
+  LIBGODOT_OPTIMIZE: ${{ inputs.optimization || 'speed_trace' }}
   LIBGODOT_AUDIO_VARIANT: ${{ inputs.audio_variant || 'no-record' }}
   ARTIFACT_SUFFIX: ${{ inputs.audio_variant == 'with-recording' && '-with-recording' || '-no-record' }}
   GODOT_VERSION_STATUS: preeternal.1-rc.1
-  GODOT_PUBLISH_VERSION: ${{ inputs.audio_variant == 'with-recording' && '4.8.0.preeternal.1-rc.1-with-recording' || '4.8.0.preeternal.1-rc.1' }}
+  GODOT_PUBLISH_VERSION: 4.8.0.preeternal.1-rc.1
 
 jobs:
   host:
@@ -50,12 +68,14 @@ jobs:
         run: |
           set -euo pipefail
           for script in build*.sh; do bash -n "$script"; done
+          ./build_prebuilt_release.sh --plan
+          python3 -B tools/test_mobile_profile.py -v
           python3 -B tools/test_package_android.py -v
           python3 tools/engine_config.py
           PYTHONDONTWRITEBYTECODE=1 python3 tools/test_ci_tools.py \
             ArtifactsTest.test_ndk_query_does_not_import_engine_dependencies -v
           PYTHONDONTWRITEBYTECODE=1 python3 tools/test_android_cpp_abi.py -v
-          PYTHONDONTWRITEBYTECODE=1 python3 tools/test_ios_renderers.py -v
+          python3 -B tools/test_ios_renderers.py -v
           PYTHONDONTWRITEBYTECODE=1 python3 tools/test_no_record.py -v
           mkdir -p ci-results/host
           PYTHONDONTWRITEBYTECODE=1 python3 godot/tests/libgodot/check_drawables.py -v \
@@ -125,13 +145,11 @@ jobs:
             runner: macos-26
             platform: ios
             simulator: false
-            metal: 'yes'
           - id: ios-simulator
             name: iOS arm64 simulator release library
             runner: macos-26
             platform: ios
             simulator: true
-            metal: 'no'
           - id: macos
             name: macOS arm64 debug shared library
             runner: macos-26
@@ -181,19 +199,23 @@ jobs:
           python3 misc/scripts/install_accesskit.py
           test -d bin/build_deps/accesskit/include
 
+      - name: Select mobile artifact and cache keys
+        if: matrix.platform != 'macos'
+        run: python3 tools/mobile_profile.py ci ${{ matrix.platform }} >> "$GITHUB_ENV"
+
       - name: Restore SCons cache
         uses: actions/cache/restore@v6
         id: cache
         with:
           path: .scons_cache
-          key: l1-v2-${{ matrix.id }}-${{ runner.arch }}-${{ github.sha }}
+          key: l1-v3-${{ matrix.id }}${{ env.ARTIFACT_SUFFIX }}-${{ runner.arch }}-${{ github.sha }}
           restore-keys: |
-            l1-v2-${{ matrix.id }}-${{ runner.arch }}-
+            l1-v3-${{ matrix.id }}${{ env.ARTIFACT_SUFFIX }}-${{ runner.arch }}-
 
       - name: Download shared generated contract
         uses: actions/download-artifact@v8
         with:
-          name: libgodot-host${{ env.ARTIFACT_SUFFIX }}
+          name: libgodot-host-${{ env.LIBGODOT_AUDIO_VARIANT }}
           path: ci-input/host
       - name: Verify and stage shared contract
         shell: bash
@@ -321,10 +343,12 @@ jobs:
           set -euo pipefail
           case '${{ matrix.platform }}' in
             android)
-              flags='engine: platform=android arch=${{ matrix.arch }} target=template_release library_type=shared_library production=yes disable_path_overrides=no debug_symbols=yes separate_debug_symbols=yes optimize=speed_trace lto=none opengl3=yes vulkan=yes swappy=no; shared host API; --no-host'
+              flags='engine: platform=android arch=${{ matrix.arch }} target=template_release library_type=shared_library production=yes disable_path_overrides=no debug_symbols=yes separate_debug_symbols=yes swappy=no; shared host API; --no-host'
+              flags+=" $(python3 tools/mobile_profile.py flags android)"
               ;;
             ios)
-              flags='engine: platform=ios arch=arm64 target=template_release library_type=static_library production=yes disable_path_overrides=no optimize=speed_trace lto=full opengl3=yes vulkan=no metal=${{ matrix.metal }} sdl=yes builtin_sdl=yes ios_simulator=${{ matrix.simulator }}'
+              flags='engine: platform=ios arch=arm64 target=template_release library_type=static_library production=yes disable_path_overrides=no sdl=yes builtin_sdl=yes ios_simulator=${{ matrix.simulator }}'
+              flags+=" $(python3 tools/mobile_profile.py flags ios ${{ matrix.simulator && '--simulator' || '' }})"
               ;;
             macos)
               flags='engine: platform=macos arch=arm64 target=template_debug library_type=shared_library disable_path_overrides=no dev_build=no debug_symbols=no vulkan=yes use_volk=yes metal=yes accesskit=yes angle=no'
@@ -340,7 +364,7 @@ jobs:
         if: always() && steps.cache.outputs.cache-hit != 'true'
         with:
           path: .scons_cache
-          key: l1-v2-${{ matrix.id }}-${{ runner.arch }}-${{ github.sha }}
+          key: l1-v3-${{ matrix.id }}${{ env.ARTIFACT_SUFFIX }}-${{ runner.arch }}-${{ github.sha }}
 
       - name: Upload libraries, bindings and diagnostics
         if: always()
@@ -379,6 +403,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Select Android artifacts and Maven coordinate
+        run: python3 tools/mobile_profile.py ci android >> "$GITHUB_ENV"
       - uses: actions/cache/restore@v6
         id: cache
         with:
@@ -430,6 +456,8 @@ jobs:
             2>&1 | tee ci-results/android/godot-cpp.log
           python3 tools/package_android.py "ci-results/android/libgodot-android${ARTIFACT_SUFFIX}.zip" \
             2>&1 | tee ci-results/android/gradle.log
+          python3 tools/check_android_renderers.py "ci-results/android/libgodot-android${ARTIFACT_SUFFIX}.zip" \
+            --manifest ci-results/android/android-renderers.json
           cp godot/platform/android/java/lib/build/outputs/aar/godot-lib.template_release.aar ci-results/android/
           cp -a build/godot-cpp-android/release ci-results/android/godot-cpp-android
           ndk_version="$(python3 tools/engine_config.py)"
@@ -505,6 +533,8 @@ jobs:
         working-directory: godot
         run: python3 misc/scripts/install_accesskit.py
 
+      - name: Select iOS artifacts
+        run: python3 tools/mobile_profile.py ci ios >> "$GITHUB_ENV"
       - name: Restore iOS binding cache
         uses: actions/cache/restore@v6
         id: cache
@@ -584,7 +614,7 @@ jobs:
           cp ci-input/device/artifacts-manifest.json ci-results/ios-packages/device-provenance.json
           cp ci-input/simulator/artifacts-manifest.json ci-results/ios-packages/simulator-provenance.json
           python3 tools/artifact_manifest.py ci-results/ios-packages --profile ios-packages \
-            --flags 'build_libgodot_xcframework.sh --target template_release; build_godotcpp_xcframework.sh --target template_release; device Metal/Mobile, simulator OpenGL/Compatibility; unsigned arm64 device and arm64 simulator engine; universal simulator godot-cpp ios_min_version=15.0'
+            --flags 'build_libgodot_xcframework.sh --target template_release; build_godotcpp_xcframework.sh --target template_release; drivers per renderer-slices.json; unsigned arm64 device and arm64 simulator engine; universal simulator godot-cpp ios_min_version=15.0'
 
       - name: Save iOS binding cache
         uses: actions/cache/save@v6

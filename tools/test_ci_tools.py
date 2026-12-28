@@ -27,6 +27,7 @@ class ArtifactsTest(unittest.TestCase):
             root = Path(tmp)
             shutil.copy2(ROOT / "build_libgodot_xcframework.sh", root)
             (root / "tools").mkdir()
+            shutil.copy2(ROOT / "tools/mobile_profile.py", root / "tools")
             shutil.copy2(ROOT / "tools/check_ios_renderers.py", root / "tools")
             checker = root / "godot/tests/libgodot/check_library.py"
             checker.parent.mkdir(parents=True)
@@ -58,7 +59,7 @@ class ArtifactsTest(unittest.TestCase):
                 path.chmod(0o755)
             symbols = root / "symbols.txt"
             marker = root / "framework-link-invoked"
-            env = dict(os.environ, PATH=str(commands) + os.pathsep + os.environ["PATH"],
+            env = dict(os.environ, LIBGODOT_IOS_GRAPHICS="standard", PATH=str(commands) + os.pathsep + os.environ["PATH"],
                        SDL_TEST_SYMBOLS=str(symbols), SDL_TEST_LINK_MARKER=str(marker),
                        LIBGODOT_AUDIO_VARIANT="with-recording")
             exports = ("0000 T _libgodot_create_godot_instance\n"
@@ -66,6 +67,7 @@ class ArtifactsTest(unittest.TestCase):
                        "0002 T _libgodot_destroy_godot_instance\n")
             metal = "0000 T __ZN26RenderingDeviceDriverMetal10initializeEv\n"
             metal += "0000 T __ZN27RenderingContextDriverMetal10initializeEv\n"
+            gl = "0000 T __ZN14GLManagerApple10initializeEv\n0000 T __ZN15RasterizerGLES310initializeEv\n"
             sdl = ("SDL_IsTablet", "SDL_IsTV", "SDL_IsIPad", "SDL_IsAppleTV")
 
             def package(option):
@@ -77,7 +79,7 @@ class ArtifactsTest(unittest.TestCase):
                                         (("SDL_IsAppleTV",), True), ((), False), ((), True)):
                 with self.subTest(missing=missing, have_metal=have_metal):
                     marker.unlink(missing_ok=True)
-                    symbols.write_text(exports + (metal if have_metal else "") + "".join(
+                    symbols.write_text(exports + gl + (metal if have_metal else "") + "".join(
                         f"{' U' if name in missing else '0000 T'} _{name}\n" for name in sdl))
                     result = package("--no-sim")
                     if missing or not have_metal:
@@ -92,11 +94,10 @@ class ArtifactsTest(unittest.TestCase):
 
             simulator = archive.with_suffix(".simulator.a")
             simulator.write_bytes(archive.read_bytes())
-            gl = "0000 T __ZN14GLManagerApple10initializeEv\n0000 T __ZN15RasterizerGLES310initializeEv\n"
             providers = "".join(f"0000 T _{name}\n" for name in sdl)
-            symbols.write_text(exports + metal + gl + providers + " U _accesskit_tree_update_set_tree_info\n")
             for option, identifier in (("--no-sim", "ios-arm64"), ("--no-target", "ios-arm64-simulator")):
                 with self.subTest(accesskit=identifier):
+                    symbols.write_text(exports + (metal if option == "--no-sim" else "") + gl + providers + " U _accesskit_tree_update_set_tree_info\n")
                     marker.unlink(missing_ok=True)
                     result = package(option)
                     self.assertNotEqual(result.returncode, 0)

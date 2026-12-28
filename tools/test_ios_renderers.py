@@ -29,6 +29,23 @@ EXPORTS = ("0000 T _libgodot_create_godot_instance\n"
 
 
 class IosRendererTest(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.dict(os.environ, LIBGODOT_IOS_GRAPHICS="standard")
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_device_profiles_do_not_change_the_simulator(self):
+        for profile, expected, wrong in (("gles", GL_48, METAL), ("metal", METAL, GL_48)):
+            with mock.patch.dict(os.environ, LIBGODOT_IOS_GRAPHICS=profile):
+                self.assertEqual(len(driver_symbols(expected, "device")), 2)
+                self.assertEqual(len(driver_symbols(GL_48, "simulator")), 2)
+                with self.assertRaises(ValueError):
+                    driver_symbols(wrong, "device")
+                with self.assertRaisesRegex(ValueError, "Unexpected"):
+                    driver_symbols(METAL + GL_48, "device")
+                with self.assertRaisesRegex(ValueError, "Unexpected"):
+                    driver_symbols(METAL + GL_48, "simulator")
+
     def test_build_script_requests_the_renderer_for_each_target(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -36,6 +53,7 @@ class IosRendererTest(unittest.TestCase):
             (root / "godot").mkdir()
             (root / "godot/SConstruct").write_text('opts.Add(BoolVariable("audio_input", "Capture", True))\n')
             (root / "tools").mkdir()
+            shutil.copy2(ROOT / "tools/mobile_profile.py", root / "tools")
             shutil.copy2(ROOT / "tools/check_no_record.py", root / "tools")
             headers = root / "build/gdextension"
             headers.mkdir(parents=True)
@@ -59,7 +77,7 @@ class IosRendererTest(unittest.TestCase):
                              "p.write_bytes(b'!<arch>\\n_AudioOutputUnitStart\\0_AudioUnitInitialize\\0')\n")
             scons.chmod(0o755)
             log = root / "scons-arguments.json"
-            env = dict(os.environ, PATH=str(commands) + os.pathsep + os.environ["PATH"],
+            env = dict(os.environ, LIBGODOT_IOS_GRAPHICS="standard", PATH=str(commands) + os.pathsep + os.environ["PATH"],
                        TEST_SCONS_ARGS=str(log), LIBGODOT_AUDIO_VARIANT="no-record")
             for simulator, recording in ((False, False), (True, False), (False, True), (True, True)):
                 args = ["/bin/bash", str(root / "build_libgodot.sh"), "--no-host", "--target", "ios",
@@ -79,7 +97,7 @@ class IosRendererTest(unittest.TestCase):
                     self.assertEqual(name, "libgodot.ios.template_release.arm64" + (".simulator" if simulator else "") + ".a")
 
     def test_requires_defined_methods_of_both_driver_classes(self):
-        self.assertEqual(len(driver_symbols(METAL, "device")), 2)
+        self.assertEqual(len(driver_symbols(METAL + GL_48, "device")), 4)
         self.assertEqual(len(driver_symbols(GL, "simulator")), 2)
         self.assertIn("DisplayServerEmbeddedIOS", driver_symbols(GL_48, "simulator"))
         with self.assertRaisesRegex(ValueError, "window binding"):
@@ -121,6 +139,7 @@ class IosRendererTest(unittest.TestCase):
             bad_platform = False
             bad_dependencies = False
             exports = EXPORTS
+            device_symbols = METAL
             gl_types = "14GLManagerApple\n15RasterizerGLES3\n"
             gl_import = "_glGetError"
 
@@ -131,7 +150,7 @@ class IosRendererTest(unittest.TestCase):
                 if args[0] == "nm":
                     if "-u" in args:
                         return f"_OBJC_CLASS_$_EAGLContext\n_OBJC_CLASS_$_CAEAGLLayer\n{gl_import}\n"
-                    return exports + (GL if simulator else METAL)
+                    return exports + (GL if simulator else device_symbols)
                 if args[0] == "strings":
                     return "" if bad_symbols and not simulator else gl_types
                 if args[-2] == "-l":
@@ -158,6 +177,17 @@ class IosRendererTest(unittest.TestCase):
                     xcframework_record(directory)
                 gl_import = "_glCheckFramebufferStatus"
                 self.assertEqual(len(xcframework_record(directory)["slices"]), 2)
+                with mock.patch.dict(os.environ, LIBGODOT_IOS_GRAPHICS="gles"):
+                    with self.assertRaisesRegex(ValueError, "Unexpected metal"):
+                        xcframework_record(directory)
+                    device_symbols = GL_48
+                    self.assertEqual(len(xcframework_record(directory)["slices"]), 2)
+                    device_symbols = METAL
+                with mock.patch.dict(os.environ, LIBGODOT_IOS_GRAPHICS="metal"):
+                    with self.assertRaisesRegex(ValueError, "Unexpected compiled GL"):
+                        xcframework_record(directory)
+                    bad_symbols = True
+                    self.assertEqual(len(xcframework_record(directory)["slices"]), 2)
                 bad_symbols = True
                 with self.assertRaisesRegex(ValueError, "Missing compiled GL"):
                     xcframework_record(directory)

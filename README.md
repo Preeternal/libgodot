@@ -35,7 +35,7 @@ git submodule status godot godot-cpp
 ```
 
 The 4.8 branch pins [Preeternal/godot](https://github.com/Preeternal/godot)
-at `e43d1d06ae` and [Preeternal/godot-cpp](https://github.com/Preeternal/godot-cpp)
+at `684ce5d762` and [Preeternal/godot-cpp](https://github.com/Preeternal/godot-cpp)
 at Migeran’s `ace561a285` for binding teardown between engine instances.
 The build generates bindings from the pinned engine’s API.
 Existing clones can pick up the new remote with `git submodule sync -- godot-cpp`
@@ -48,9 +48,18 @@ before updating submodules.
 | Android | AAR, local Maven repository and C++ SDK for `arm64-v8a` and `armeabi-v7a` |
 | iOS | Engine and godot-cpp XCFrameworks for ARM64 devices and Simulator |
 
-On iOS, select the renderer before creating the engine instance. Use Metal
-(`metal`, `mobile`, `CAMetalLayer`) on devices and OpenGL ES 3
-(`opengl3`, `gl_compatibility`, `CAEAGLLayer`) in Simulator.
+The default engine contains GLES and Vulkan on Android, Metal and GLES on
+iPhone, and GLES on Simulator. Select a compiled driver before creating the
+instance. On iOS, pair Metal with `mobile` and `CAMetalLayer`, or OpenGL ES 3
+with `gl_compatibility` and `CAEAGLLayer`.
+
+[Mobile release profiles](doc/CI.md#mobile-release-profiles) let you build
+one platform, select a single driver and optimize for size or speed. Preview
+a configuration without compiling anything.
+
+```sh
+LIBGODOT_ANDROID_GRAPHICS=gles LIBGODOT_OPTIMIZE=size ./build_prebuilt_release.sh --platform android --plan
+```
 
 ## Building from source
 
@@ -133,5 +142,5 @@ and embedding design. Migeran credits [Faolan-Rad’s LibGodot proposal](https:/
 as the basis for host registration through GDExtension and changes to the build system.
 
 This branch uses the licenses included with
-[Godot](https://github.com/Preeternal/godot/blob/e43d1d06aedaece8409ac861f1f678421861f174/LICENSE.txt)
+[Godot](https://github.com/Preeternal/godot/blob/684ce5d762083fcaac3d8670e510387b505f9c0b/LICENSE.txt)
 and [godot-cpp](https://github.com/Preeternal/godot-cpp/blob/ace561a285e8a2374e3d61457032d2e14afd5d03/LICENSE.md).

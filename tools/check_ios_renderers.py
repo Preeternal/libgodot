@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify Metal on devices and OpenGL ES on both slices without claiming runtime support."""
+"""Verify the selected renderers on each iOS slice without claiming runtime support."""
 
 import argparse
 import hashlib
@@ -9,6 +9,8 @@ import plistlib
 import re
 import subprocess
 
+from mobile_profile import profile
+
 
 DRIVERS = ("RenderingDeviceDriverMetal", "RenderingContextDriverMetal")
 ENTRY_POINTS = {
@@ -16,12 +18,12 @@ ENTRY_POINTS = {
     "_libgodot_create_godot_instance_with_logger",
     "_libgodot_destroy_godot_instance",
 }
-POLICY = {
-    "device": {"driver": "metal", "rendering_method": "mobile",
-               "expected_build_flags": {"metal": True, "opengl3": True, "vulkan": False}},
-    "simulator": {"driver": "opengl3", "rendering_method": "gl_compatibility",
-                  "expected_build_flags": {"metal": False, "opengl3": True, "vulkan": False}},
-}
+
+
+def policy(slice_name):
+    drivers = profile("ios")["drivers" if slice_name == "device" else "simulator_drivers"]
+    return {"driver": drivers[0], "rendering_method": "mobile" if "metal" in drivers else "gl_compatibility",
+            "expected_build_flags": {name: name in drivers for name in ("metal", "opengl3", "vulkan")}}
 
 
 def gl_drivers(text: str) -> tuple[str, str]:
@@ -30,16 +32,23 @@ def gl_drivers(text: str) -> tuple[str, str]:
     return owner, "RasterizerGLES3"
 
 
-def driver_symbols(text: str, slice_name: str) -> dict:
+def driver_symbols(text: str, slice_name: str, *, linked=False) -> dict:
     # Undefined references, RTTI and unrelated Metal helpers are not providers.
     defined = [parts[-1] for line in text.splitlines()
                if len(parts := line.split()) >= 3 and parts[-2] in ("T", "t")]
-    drivers = DRIVERS if slice_name == "device" else gl_drivers(text)
-    evidence = {driver: sorted(name for name in defined
-                              if re.search(r"__?ZNK?" + str(len(driver)) + driver + r"\d", name))
-                for driver in drivers}
-    if missing := [name for name, symbols in evidence.items() if not symbols]:
-        raise ValueError(f"Missing defined {POLICY[slice_name]['driver']} driver methods: {', '.join(missing)}")
+    flags = policy(slice_name)["expected_build_flags"]
+    evidence = {}
+    for driver, classes in (("metal", DRIVERS), ("opengl3", gl_drivers(text))):
+        for owner in classes:
+            pattern = re.compile(r"__?ZNK?" + str(len(owner)) + owner + r"\d")
+            methods = sorted(name for name in defined if pattern.search(name))
+            if not flags[driver]:
+                if methods and owner != "DisplayServerEmbeddedIOS":
+                    raise ValueError(f"Unexpected {driver} driver methods: {owner}")
+            elif not (linked and driver == "opengl3"):
+                if not methods:
+                    raise ValueError(f"Missing defined {driver} driver methods: {owner}")
+                evidence[owner] = methods
     if "DisplayServerEmbeddedIOS" in evidence and not any(
         "22gl_window_make_current" in name for name in evidence["DisplayServerEmbeddedIOS"]
     ):
@@ -53,7 +62,7 @@ def digest(path: Path) -> str:
 
 
 def archive_record(library: Path, symbols: Path, slice_name: str) -> dict:
-    return {"slice": slice_name, **POLICY[slice_name], "binary_sha256": digest(library),
+    return {"slice": slice_name, **policy(slice_name), "binary_sha256": digest(library),
             "defined_driver_methods": driver_symbols(symbols.read_text(), slice_name),
             "evidence": "compiled driver methods only", "runtime": "UNVERIFIED"}
 
@@ -100,7 +109,8 @@ def xcframework_record(directory: Path, required_slices=("device", "simulator"))
             dependencies = command("otool", "-arch", arch, "-L", str(binary))
             if minimum != "15.0":
                 raise ValueError(f"Expected iOS 15.0 deployment target in {identifier}/{arch}, got {minimum}")
-            backends = ("Metal", "OpenGLES") if slice_name == "device" else ("OpenGLES",)
+            flags = policy(slice_name)["expected_build_flags"]
+            backends = [name for driver, name in (("metal", "Metal"), ("opengl3", "OpenGLES")) if flags[driver]]
             for backend in backends:
                 if f"/{backend}.framework/" not in dependencies or "/QuartzCore.framework/" not in dependencies:
                     raise ValueError(f"Missing linked {backend}/QuartzCore framework: {identifier}/{arch}")
@@ -108,20 +118,22 @@ def xcframework_record(directory: Path, required_slices=("device", "simulator"))
             # plus EAGL/GL imports prove compiled GL code, not a successful frame.
             types = command("strings", "-arch", arch, "-a", str(binary))
             drivers = gl_drivers(types)
-            required_types = [str(len(name)) + name for name in drivers]
-            if not set(required_types).issubset(types.splitlines()):
-                raise ValueError(f"Missing compiled GL backend type identities: {identifier}/{arch}")
-            imports = command("nm", "-arch", arch, "-u", str(binary))
-            gl_call = "_glCheckFramebufferStatus" if drivers[0] == "DisplayServerEmbeddedIOS" else "_glGetError"
-            required_imports = ("_OBJC_CLASS_$_EAGLContext", "_OBJC_CLASS_$_CAEAGLLayer", gl_call)
-            if not set(required_imports).issubset(imports.split()):
-                raise ValueError(f"Missing EAGL/OpenGL imports: {identifier}/{arch}")
-            evidence = {"type_identities": required_types, "system_imports": list(required_imports)}
-            if slice_name == "device":
-                evidence["defined_methods"] = driver_symbols(symbols, slice_name)
+            evidence = {"defined_methods": driver_symbols(symbols, slice_name, linked=True)}
+            if flags["opengl3"]:
+                required_types = [str(len(name)) + name for name in drivers]
+                if not set(required_types).issubset(types.splitlines()):
+                    raise ValueError(f"Missing compiled GL backend type identities: {identifier}/{arch}")
+                imports = command("nm", "-arch", arch, "-u", str(binary))
+                gl_call = "_glCheckFramebufferStatus" if drivers[0] == "DisplayServerEmbeddedIOS" else "_glGetError"
+                required_imports = ("_OBJC_CLASS_$_EAGLContext", "_OBJC_CLASS_$_CAEAGLLayer", gl_call)
+                if not set(required_imports).issubset(imports.split()):
+                    raise ValueError(f"Missing EAGL/OpenGL imports: {identifier}/{arch}")
+                evidence.update(type_identities=required_types, system_imports=list(required_imports))
+            elif "15RasterizerGLES3" in types.splitlines():
+                raise ValueError(f"Unexpected compiled GL backend: {identifier}/{arch}")
             result.append({"slice": slice_name, "identifier": identifier, "architecture": arch,
                            "minimum_os": minimum, "binary_sha256": digest(binary),
-                           **POLICY[slice_name], "compiled_evidence": evidence,
+                           **policy(slice_name), "compiled_evidence": evidence,
                            "linked_frameworks": re.findall(r"/([^/]+\.framework)/", dependencies),
                            "runtime": "UNVERIFIED"})
     if not set(required_slices).issubset({entry["slice"] for entry in result}):
