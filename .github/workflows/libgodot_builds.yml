@@ -78,8 +78,7 @@ jobs:
           python3 -B tools/test_mobile_profile.py -v
           python3 -B tools/test_package_android.py -v
           python3 tools/engine_config.py
-          PYTHONDONTWRITEBYTECODE=1 python3 tools/test_ci_tools.py \
-            ArtifactsTest.test_ndk_query_does_not_import_engine_dependencies -v
+          PYTHONDONTWRITEBYTECODE=1 python3 tools/test_ci_tools.py -v
           PYTHONDONTWRITEBYTECODE=1 python3 tools/test_android_cpp_abi.py -v
           python3 -B tools/test_ios_renderers.py -v
           PYTHONDONTWRITEBYTECODE=1 python3 tools/test_no_record.py -v
@@ -229,7 +228,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 tools/artifact_manifest.py ci-input/host --verify
+          python3 tools/artifact_manifest.py ci-input/host --verify --profile host
           mkdir -p build/gdextension "$RESULTS"
           cp ci-input/host/*.json ci-input/host/gdextension_interface.h build/gdextension/
           cp ci-input/host/*.json ci-input/host/gdextension_interface.h "$RESULTS/"
@@ -432,10 +431,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build/gdextension ci-results/android
-          python3 tools/artifact_manifest.py ci-input/arm64 --verify
-          python3 tools/artifact_manifest.py ci-input/arm32 --verify
-          cmp ci-input/arm64/extension_api.json ci-input/arm32/extension_api.json
-          cp ci-input/arm64/*.json ci-input/arm64/gdextension_interface.h build/gdextension/
+          python3 tools/artifact_manifest.py ci-input/arm64 --verify --profile android-arm64
+          python3 tools/artifact_manifest.py ci-input/arm32 --verify --profile android-arm32
+          for file in extension_api.json godotcpp_extension_api.json gdextension_interface.h gdextension_interface.json; do
+            cmp "ci-input/arm64/$file" "ci-input/arm32/$file"
+            cp "ci-input/arm64/$file" build/gdextension/
+          done
           for spec in 'arm64 arm64-v8a' 'arm32 armeabi-v7a'; do
             read -r arch abi <<< "$spec"
             mkdir -p "godot/platform/android/java/lib/libs/release/$abi"
@@ -567,8 +568,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 tools/artifact_manifest.py ci-input/device --verify
-          python3 tools/artifact_manifest.py ci-input/simulator --verify
+          python3 tools/artifact_manifest.py ci-input/device --verify --profile ios-device
+          python3 tools/artifact_manifest.py ci-input/simulator --verify --profile ios-simulator
           for slice in device simulator; do
             library="$(find "ci-input/$slice" -name 'libgodot.ios.*.a' -print -quit)"
             python3 godot/tests/libgodot/check_library.py --verify --require-ios-sdl \
@@ -578,13 +579,11 @@ jobs:
             python3 tools/check_ios_renderers.py --verify --library "$library" --slice "$slice" \
               --symbols "ci-input/$slice/renderer-symbols.txt" --manifest "ci-input/$slice/renderer-manifest.json"
           done
-          cmp ci-input/device/extension_api.json ci-input/simulator/extension_api.json
-          cmp ci-input/device/gdextension_interface.h ci-input/simulator/gdextension_interface.h
           mkdir -p build/gdextension godot/bin
-          cp ci-input/device/extension_api.json build/gdextension/
-          cp ci-input/device/gdextension_interface.h build/gdextension/
-          cp ci-input/device/godotcpp_extension_api.json build/gdextension/
-          cp ci-input/device/gdextension_interface.json build/gdextension/
+          for file in extension_api.json godotcpp_extension_api.json gdextension_interface.h gdextension_interface.json; do
+            cmp "ci-input/device/$file" "ci-input/simulator/$file"
+            cp "ci-input/device/$file" build/gdextension/
+          done
           cp ci-input/device/libgodot.ios.template_release.arm64.a \
             godot/bin/libgodot.ios.template_release.arm64.a
           cp ci-input/simulator/libgodot.ios.template_release.arm64.simulator.a \

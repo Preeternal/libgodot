@@ -34,9 +34,10 @@ git submodule update --init godot godot-cpp
 git submodule status godot godot-cpp
 ```
 
-The 4.8 branch pins [Preeternal/godot](https://github.com/Preeternal/godot)
-at `684ce5d762` and [Preeternal/godot-cpp](https://github.com/Preeternal/godot-cpp)
-at Migeran’s `ace561a285` for binding teardown between engine instances.
+The [Godot](godot) and [godot-cpp](godot-cpp) submodule entries pin the exact
+revisions for each SDK commit. Run `git ls-tree HEAD godot godot-cpp` to see
+both pins. The 4.8 branch uses Migeran’s `ace561a285` for binding teardown
+between engine instances.
 The build generates bindings from the pinned engine’s API.
 Existing clones can pick up the new remote with `git submodule sync -- godot-cpp`
 before updating submodules.
@@ -52,6 +53,9 @@ The default engine contains GLES and Vulkan on Android, Metal and GLES on
 iPhone, and GLES on Simulator. Select a compiled driver before creating the
 instance. On iOS, pair Metal with `mobile` and `CAMetalLayer`, or OpenGL ES 3
 with `gl_compatibility` and `CAEAGLLayer`.
+The [optional arm64 Simulator build](doc/CI.md#optional-arm64-simulator-angle)
+keeps system GLES and adds `opengl3_angle` with `gl_compatibility` and
+`CAMetalLayer`. The device slice is independent of this option.
 
 [Mobile release profiles](doc/CI.md#mobile-release-profiles) let you build
 one platform, select a single driver and optimize for size or speed. Preview
@@ -130,6 +134,13 @@ The [build workflow](.github/workflows/libgodot_builds.yml) runs on pushes to
 a macOS editor to generate the API, then packages the mobile libraries. The
 [contract checks](.github/workflows/libgodot_contract.yml) cover public headers,
 generated bindings and engine lifecycle on macOS.
+Each run builds one selected profile and audio variant. The workflow uploads
+Actions artifacts. Creating a tag does not assemble or publish a GitHub Release.
+
+For a [local release set](doc/CI.md#local-release-packaging) run
+`./build_prebuilt_release.sh --both` in a clean pinned checkout. This builds both
+audio variants and one pair of shared C++ binding archives. The legacy Swift
+sample targets older APIs and is outside this SDK's validation matrix.
 
 See [CI and artifact verification](doc/CI.md) for build manifests and checksums.
 Test rendering, input and lifecycle in the host app on each target device.
@@ -142,5 +153,5 @@ and embedding design. Migeran credits [Faolan-Rad’s LibGodot proposal](https:/
 as the basis for host registration through GDExtension and changes to the build system.
 
 This branch uses the licenses included with
-[Godot](https://github.com/Preeternal/godot/blob/684ce5d762083fcaac3d8670e510387b505f9c0b/LICENSE.txt)
+[Godot](https://github.com/Preeternal/godot/blob/591460f9aa63e7bfc699af49e323b309a6c8bc6a/LICENSE.txt)
 and [godot-cpp](https://github.com/Preeternal/godot-cpp/blob/ace561a285e8a2374e3d61457032d2e14afd5d03/LICENSE.md).

@@ -45,6 +45,11 @@ SUPPORTED_META = {
 }
 
 
+# The pinned generator treats meta as a C++ numeric type. These 4.8 annotations
+# describe required arguments and component types instead. Review new kinds.
+IGNORED_META = {"required", "Vector2", "Vector2i", "Vector3", "Vector4", "Basis"}
+
+
 def main() -> int:
     if len(sys.argv) != 3:
         print(f"usage: {sys.argv[0]} INPUT OUTPUT", file=sys.stderr)
@@ -67,6 +72,8 @@ def main() -> int:
         nonlocal ignored_meta
         if isinstance(value, dict):
             if "meta" in value and value["meta"] not in SUPPORTED_META:
+                if value["meta"] not in IGNORED_META:
+                    raise ValueError(f"Review unknown API metadata before generating bindings: {value['meta']!r}")
                 del value["meta"]
                 ignored_meta += 1
             for child in value.values():

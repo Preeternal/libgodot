@@ -83,7 +83,7 @@ checks alone do not establish runtime compatibility.
 | --- | --- |
 | libgodot-host | macOS editor, generated API/interface, drawable checks and provenance |
 | libgodot-android-arm64 / libgodot-android-arm32 | Native library, C++ runtime, symbols and source/contract manifest for one ABI |
-| libgodot-android | ARM64/ARM32 engine libraries, AAR, per-ABI C++ SDK, generated contract, manifests and logs |
+| libgodot-android | ARM64/ARM32 engine libraries, AAR, local Maven ZIP, per-ABI C++ SDK, separate symbol ZIPs, manifests and logs |
 | libgodot-ios-device | ARM64 device static library, generated contract, source/renderer manifests and tools |
 | libgodot-ios-simulator | ARM64 Simulator static library, generated contract, source/renderer manifests and tools |
 | libgodot-macos | ARM64 template_debug shared library, editor, generated contract, manifest and tools |
@@ -110,9 +110,13 @@ it from the matching repository and submodule checkout:
 python3 tools/artifact_manifest.py /path/to/downloaded-artifact --verify
 ```
 
-Set the same profile environment variables for verification. The
-`mobile_profiles` entries identify the selected drivers, optimization, LTO and
-microphone capability. Verification rejects mismatched mobile inputs.
+Use the same checkout, profile environment variables and audio selection.
+Verification checks the gitlinks, source tree, inventory, build scripts and all
+four delivered API files. It inspects audio references in the native binaries
+and checks the no-record audit against each library. In CI each consumer also
+requires its expected producer stage. Both packaging jobs compare all four
+contract files between their inputs. These checks detect mismatched inputs.
+Authenticate the release index independently when distributing the SDK.
 Package and contract jobs verify native inputs before consuming them. Inputs
 must come from the same workflow run and attempt. When retrying a workflow,
 run the producers and consumers together rather than mixing attempts.
@@ -136,7 +140,7 @@ both ARM library entries. The published AAR must match the assembled AAR byte
 for byte. [Renderer checks](../tools/check_android_renderers.py) look for the
 selected embedded window and backend methods in each unstripped engine, reject
 excluded providers, then compare its ELF `.text` hash to the packaged library
-and check LOAD alignment. The [audio checks](Audio-variants.md) run separately for no-record.
+and check LOAD alignment. The [audio checks](Audio-variants.md) cover both variants.
 Only the release packaging path has been adapted to 4.8.
 
 ## Local release packaging
@@ -152,6 +156,23 @@ python3 tools/artifact_manifest.py build/prebuilt/release/no-record --verify
 
 The default combined SDK goes to `build/prebuilt/release/no-record`. The
 workflows do not publish releases.
+
+To build a complete set from a single checkout, use the same setup and run
+
+```sh
+./build_prebuilt_release.sh --both --plan
+./build_prebuilt_release.sh --both
+python3 tools/release_set.py "build/prebuilt/sets/$(git rev-parse --short HEAD)" --verify
+```
+
+The builds run sequentially under one lock. Each audio directory contains
+its own engine ZIPs, Android symbol ZIP, four API files and evidence. The
+two shared C++ ZIPs are built once alongside the first variant (`no-record`).
+Use `release.json` to locate the eight archives and verify SHA-256 values,
+source revisions, API and both Maven versions. Only a complete pair produces
+an index. Completed sets are preserved. Use a separate checkout to build
+another set for the same commit. For a custom Maven base, keep the same
+`GODOT_PUBLISH_VERSION` for the build and index verification.
 
 ## Mobile release profiles
 
@@ -189,8 +210,8 @@ export LIBGODOT_IOS_GRAPHICS=metal LIBGODOT_OPTIMIZE=size
 python3 tools/artifact_manifest.py build/prebuilt/release/ios-metal-size-no-record --verify
 ```
 
-Omit `--platform` for both platforms. Use `--no-host` only with an API and
-headers already generated from the same pin. Use separate clean checkouts
+Omit `--platform` for both platforms. Use `--no-host` only after a release run
+created a verified host manifest in `build/gdextension` at the same pin. Use separate clean checkouts
 for concurrent builds. SCons, Gradle and Xcode share intermediates within
 a checkout. A local lock prevents simultaneous release runs there.
 

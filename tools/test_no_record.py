@@ -14,6 +14,7 @@ from unittest import mock
 import zipfile
 
 import artifact_manifest
+from test_ci_tools import fixture_manifest
 from check_no_record import FORBIDDEN, PLAYBACK, inspect, inspect_aar, inspect_library, inspect_maven
 
 
@@ -181,6 +182,38 @@ class NoRecordTest(unittest.TestCase):
             self.assertIn("lacks audio_input=no support", result.stderr)
             self.assertFalse(marker.exists())
 
+    def test_recording_must_contain_capture_and_playback_on_both_platforms(self):
+        for platform, capture in artifact_manifest.audio.CAPTURE.items():
+            clean = fixture(platform)
+            inspect(clean + capture, platform, "full", recording=True)
+            with self.assertRaisesRegex(ValueError, "missing capture"):
+                inspect(clean, platform, "renamed", recording=True)
+            with self.assertRaisesRegex(ValueError, "missing playback"):
+                inspect(clean[:4] + capture, platform, "no playback", recording=True)
+
+    def test_reject_renamed_framework_and_unrelated_audit(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(artifact_manifest, "revisions", return_value={}), \
+                mock.patch.dict(os.environ, {"LIBGODOT_AUDIO_VARIANT": "with-recording"}, clear=True):
+            directory = Path(tmp)
+            package = directory / "libgodot-with-recording.xcframework.zip"
+            path = directory / "artifacts-manifest.json"
+            with zipfile.ZipFile(package, "w") as archive:
+                for target in ("ios-arm64", "ios-arm64-simulator"):
+                    archive.writestr(f"libgodot.xcframework/{target}/libgodot.framework/libgodot", fixture("ios"))
+            path.write_text(json.dumps(fixture_manifest(directory, "ios-packages")))
+            with self.assertRaisesRegex(ValueError, "missing capture"):
+                artifact_manifest.verify(directory)
+            os.environ["LIBGODOT_AUDIO_VARIANT"] = "no-record"
+            package = package.rename(directory / "libgodot-no-record.xcframework.zip")
+            libraries = artifact_manifest.audio.inspect_ios_zip(package, recording=False)
+            libraries[1]["sha256"] = "stale"
+            (directory / "no-record-audit.json").write_text(json.dumps({
+                "platform": "ios", "schema": "libgodot-no-record/v1", "audio_variant": "no-record",
+                "libraries": libraries, "microphone_api_references": []}))
+            path.write_text(json.dumps(fixture_manifest(directory, "ios-packages")))
+            with self.assertRaisesRegex(ValueError, "Invalid no-record"):
+                artifact_manifest.verify(directory)
+
     def test_manifest_refuses_other_variant_and_missing_audit(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
@@ -191,7 +224,7 @@ class NoRecordTest(unittest.TestCase):
             with mock.patch.object(artifact_manifest, "revisions", return_value={}), mock.patch.dict(os.environ, {"LIBGODOT_AUDIO_VARIANT": "no-record"}, clear=True):
                 with self.assertRaisesRegex(ValueError, "Expected no-record"):
                     artifact_manifest.verify(directory)
-                data["audio_variant"] = "no-record"
+                data = fixture_manifest(directory, "ios-packages")
                 path.write_text(json.dumps(data))
                 with self.assertRaisesRegex(ValueError, "Missing no-record"):
                     artifact_manifest.verify(directory)

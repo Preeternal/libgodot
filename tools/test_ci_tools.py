@@ -19,6 +19,18 @@ from engine_config import ndk_version
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def fixture_manifest(directory, stage):
+    for name in artifact_manifest.CONTRACT:
+        (directory / name).write_text(json.dumps({"header": {"fixture": name}}))
+    variant = artifact_manifest.audio_variant(stage)
+    return {"profile": stage, "revisions": {}, "run": {}, "files": artifact_manifest.inventory(directory),
+            "audio_variant": variant, "mobile_profiles": artifact_manifest.profiles(stage),
+            "version": {"fixture": "extension_api.json"},
+            "audio_capabilities": {"playback": True, "microphone_capture": variant != "no-record"},
+            "build_scripts_sha256": artifact_manifest.hashes(ROOT, artifact_manifest.SCRIPTS),
+            "contract_sha256": artifact_manifest.hashes(directory, artifact_manifest.CONTRACT)}
+
+
 class ArtifactsTest(unittest.TestCase):
     def test_ios_packaging_requires_sdl_and_metal_before_framework_build(self):
         # Exercise the packaging script with a real validator and inert native tools.
@@ -153,16 +165,50 @@ class ArtifactsTest(unittest.TestCase):
             for abi, value in (("arm64-v8a", b"arm64"), ("armeabi-v7a", b"arm32")):
                 (directory / abi).mkdir()
                 (directory / abi / "libgodot_android.so").write_bytes(value)
-            data = {"revisions": {"godot": "engine"}, "run": {},
-                    "files": artifact_manifest.inventory(directory)}
+            data = fixture_manifest(directory, "host")
             manifest = directory / "artifacts-manifest.json"
             manifest.write_text(json.dumps(data))
             with mock.patch.object(artifact_manifest, "revisions", return_value=data["revisions"]), \
                     mock.patch.dict(os.environ, {}, clear=True):
-                self.assertEqual(len(artifact_manifest.verify(directory)["files"]), 2)
+                self.assertEqual(len(artifact_manifest.verify(directory)["files"]), 2 + len(artifact_manifest.CONTRACT))
                 (directory / "arm64-v8a/libgodot_android.so").write_bytes(b"arm32")
                 with self.assertRaisesRegex(ValueError, "inventory/digests"):
                     artifact_manifest.verify(directory)
+
+    def test_stale_contract_scripts_and_wrong_stage(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(artifact_manifest, "revisions", return_value={}), \
+                mock.patch.dict(os.environ, {}, clear=True):
+            directory = Path(tmp)
+            path = directory / "artifacts-manifest.json"
+            for field in ("contract_sha256", "build_scripts_sha256"):
+                data = fixture_manifest(directory, "host")
+                data[field][next(iter(data[field]))] = "stale"
+                path.write_text(json.dumps(data))
+                with self.assertRaisesRegex(ValueError, "hashes"):
+                    artifact_manifest.verify(directory)
+            with self.assertRaisesRegex(ValueError, "stage"):
+                artifact_manifest.verify(directory, "android-arm64")
+
+    def test_unknown_generator_metadata_requires_review(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "api.json"
+            result = Path(tmp) / "generated.json"
+            source.write_text(json.dumps({"arguments": [{"meta": "new_annotation"}]}))
+            ran = subprocess.run([sys.executable, ROOT / "tools/prepare_godotcpp_api.py", source, result],
+                                 text=True, capture_output=True)
+            self.assertNotEqual(ran.returncode, 0)
+            self.assertIn("new_annotation", ran.stderr)
+            self.assertFalse(result.exists())
+
+    def test_reject_dirty_or_unpinned_source(self):
+        for outputs, reason in [
+            (["sdk", "engine", "cpp", "other"], "gitlink"),
+            (["sdk", "engine", "cpp", "engine", "?? local.cpp"], "godot"),
+            (["sdk", "engine", "cpp", "engine", "", "cpp", "M source.cpp"], "godot-cpp"),
+            (["sdk", "engine", "cpp", "engine", "", "cpp", "", "M tools"], "LibGodot"),
+        ]:
+            with mock.patch.object(artifact_manifest, "command", side_effect=outputs), self.assertRaisesRegex(ValueError, reason):
+                artifact_manifest.revisions()
 
     def test_rejects_other_engine_and_other_ci_run(self):
         with tempfile.TemporaryDirectory() as tmp:

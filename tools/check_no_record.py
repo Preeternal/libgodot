@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check native playback references and reject microphone APIs in mobile binaries."""
+"""Check native playback references and verify microphone capabilities in mobile binaries."""
 
 import argparse
 import hashlib
@@ -18,20 +18,23 @@ FORBIDDEN = {
             b"AVAudioSessionCategoryMultiRoute", b"AVMediaTypeAudio", b"AudioUnitRender\0"),
     "android": (b"SL_IID_RECORD\0", b"RECORD_AUDIO"),
 }
+CAPTURE = {"ios": b"AudioUnitRender\0", "android": b"SL_IID_RECORD\0"}
 PLAYBACK = {
     "ios": (b"AudioOutputUnitStart", b"AudioUnitInitialize"),
     "android": (b"slCreateEngine", b"SL_IID_PLAY\0"),
 }
 
 
-def inspect(data: bytes, platform: str, name: str) -> dict:
+def inspect(data: bytes, platform: str, name: str, *, recording=False) -> dict:
     if not data.startswith((b"!<arch>\n", b"\x7fELF", b"\xcf\xfa\xed\xfe",
                             b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe",
                             b"\xbe\xba\xfe\xca", b"\xca\xfe\xba\xbf")):
         raise ValueError(f"Not a native library: {name}")
     forbidden = [token.rstrip(b"\0").decode() for token in FORBIDDEN[platform] if token in data]
     missing = [token.rstrip(b"\0").decode() for token in PLAYBACK[platform] if token not in data]
-    if forbidden or missing:
+    if recording and CAPTURE[platform] not in data:
+        raise ValueError(f"{name}: missing capture reference {CAPTURE[platform]!r}")
+    if (forbidden and not recording) or missing:
         raise ValueError(f"{name}: microphone references={forbidden}; missing playback references={missing}")
     return {"name": name, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data),
             "playback_references": [token.rstrip(b"\0").decode() for token in PLAYBACK[platform]]}
@@ -46,21 +49,32 @@ def aar_libraries(data: bytes, name: str) -> dict[str, bytes]:
         return {n: archive.read(n) for n in libraries}
 
 
-def inspect_aar(data: bytes, name: str) -> list:
-    return [inspect(binary, "android", f"{name}!{entry}") for entry, binary in aar_libraries(data, name).items()]
+def inspect_aar(data: bytes, name: str, *, recording=False) -> list:
+    return [inspect(binary, "android", f"{name}!{entry}", recording=recording) for entry, binary in aar_libraries(data, name).items()]
 
 
-def inspect_library(path: Path, platform: str) -> dict:
+def inspect_library(path: Path, platform: str, *, recording=False) -> dict:
     data = path.read_bytes()
     if platform == "ios" and data.startswith(b"!<arch>\n"):
         # Archives may contain LLVM bitcode and DWARF declarations of unused SDK
         # APIs. Inspect imports here; scan selectors in the final linked framework.
         imports = subprocess.check_output(["nm", "-u", str(path)], stderr=subprocess.PIPE)
-        record = inspect(b"!<arch>\n" + imports.replace(b"\n", b"\0"), platform, path.name)
+        record = inspect(b"!<arch>\n" + imports.replace(b"\n", b"\0"), platform, path.name, recording=recording)
         record.update(sha256=hashlib.sha256(data).hexdigest(), bytes=len(data),
                       inspection_scope="archive imports; final framework audit checks Objective-C selectors")
         return record
-    return inspect(data, platform, path.name)
+    return inspect(data, platform, path.name, recording=recording)
+
+
+def inspect_ios_zip(path: Path, *, recording: bool) -> list:
+    prefix = "libgodot.xcframework/"
+    suffix = "/libgodot.framework/libgodot"
+    with zipfile.ZipFile(path) as archive:
+        names = [n for n in archive.namelist() if n.endswith(suffix) and not n.startswith("__MACOSX/")]
+        expected = [prefix + target + suffix for target in ("ios-arm64", "ios-arm64-simulator")]
+        if sorted(names) != sorted(expected):
+            raise ValueError(f"{path}: expected device and Simulator engines, got {names}")
+        return [inspect(archive.read(n), "ios", n.removeprefix(prefix), recording=recording) for n in expected]
 
 
 def maven_aar(path: Path, version: str | None) -> bytes:

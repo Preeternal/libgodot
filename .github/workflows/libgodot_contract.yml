@@ -53,7 +53,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 tools/artifact_manifest.py ci-input/macos --verify
+          python3 tools/artifact_manifest.py ci-input/macos --verify --profile macos
           python3 tools/check_native_library.py --verify \
             --platform macos --target template_debug --library-type shared_library \
             --revision "$(git -C godot rev-parse HEAD)" \

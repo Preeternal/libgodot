@@ -116,7 +116,7 @@ cp -a $GODOT_CPP_DIR/bin/libgodot-cpp.ios.$target_template$suffix.universal.simu
 # }
 # EOF
 
-rm -rf $BUILD_DIR/libgodot-cpp.xcframework
+rm -rf "$BUILD_GODOT_CPP_TARGET_DIR/libgodot-cpp.xcframework"
 
 xcodebuild -create-xcframework \
     -library $arm64_dir/libgodot-cpp.a  \

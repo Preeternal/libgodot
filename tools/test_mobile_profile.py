@@ -11,6 +11,9 @@ import unittest
 from unittest import mock
 
 import artifact_manifest
+import release_set
+from test_ci_tools import fixture_manifest
+from check_no_record import PLAYBACK, CAPTURE
 from check_android_renderers import METHODS, driver_methods
 from mobile_profile import flags, maven_version, profile, suffix
 
@@ -82,6 +85,30 @@ class MobileProfileTest(unittest.TestCase):
         self.assertEqual(len(ids), 24)
         self.assertEqual(len(suffixes), 24)
 
+    def test_release_set_rejects_mixed_contract_and_missing_archives(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {}, clear=True):
+            root = Path(tmp)
+            inputs = {}
+            for variant in ("no-record", "with-recording"):
+                directory = root / variant
+                directory.mkdir()
+                (directory / "artifacts-manifest.json").write_text("{}")
+                names = [f"libgodot-android-{variant}.zip", f"libgodot-android-{variant}-native-symbols.zip",
+                         f"libgodot-{variant}.xcframework.zip"]
+                if variant == "no-record":
+                    names.extend(["godot-cpp-android.zip", "libgodot-cpp.xcframework.zip"])
+                inputs[directory] = {"revisions": {}, "version": {}, "build_scripts_sha256": {}, "mobile_profiles": {},
+                                     "contract_sha256": {}, "files": {name: {} for name in names}}
+            with mock.patch.object(release_set, "verify", side_effect=lambda directory, stage: inputs[directory]):
+                self.assertEqual(len(release_set.release_index(root, BASE)["archives"]), 8)
+                inputs[directory]["contract_sha256"] = {"extension_api.json": "different"}
+                with self.assertRaisesRegex(ValueError, "contract_sha256"):
+                    release_set.release_index(root, BASE)
+                inputs[directory]["contract_sha256"] = {}
+                inputs[directory]["files"].popitem()
+                with self.assertRaisesRegex(ValueError, "archives"):
+                    release_set.release_index(root, BASE)
+
     def test_release_plan(self):
         env = {key: value for key, value in os.environ.items() if not key.startswith("LIBGODOT_")}
         env["GODOT_PUBLISH_VERSION"] = BASE
@@ -90,6 +117,12 @@ class MobileProfileTest(unittest.TestCase):
             return subprocess.run([ROOT / "build_prebuilt_release.sh", "--plan", *args],
                                   capture_output=True, text=True, env={**env, **options})
 
+        result = plan("--both")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("Destination:"), 2)
+        self.assertIn(BASE + "-with-recording", result.stdout)
+        self.assertIn(BASE + "\n", result.stdout)
+        self.assertNotEqual(plan("--both", "--platform", "ios").returncode, 0)
         result = plan()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("release/no-record", result.stdout)
@@ -127,8 +160,10 @@ class MobileProfileTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(artifact_manifest, "revisions", return_value={}), \
                 mock.patch.dict(os.environ, {"LIBGODOT_AUDIO_VARIANT": "with-recording"}, clear=True):
             path = Path(tmp)
-            manifest = {"profile": "android-arm32", "mobile_profiles": {"android": profile("android")},
-                        "audio_variant": "with-recording", "files": {}, "run": {}, "revisions": {}}
+            library = path / "armeabi-v7a/libgodot_android.so"
+            library.parent.mkdir()
+            library.write_bytes(b"\x7fELF" + b"\0".join(PLAYBACK["android"]) + CAPTURE["android"])
+            manifest = fixture_manifest(path, "android-arm32")
             (path / "artifacts-manifest.json").write_text(json.dumps(manifest))
             artifact_manifest.verify(path)
             for option in (dict(LIBGODOT_ANDROID_GRAPHICS="gles"), dict(LIBGODOT_OPTIMIZE="size")):

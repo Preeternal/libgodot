@@ -86,7 +86,11 @@ public:
         if (instance == nullptr) {
             return nullptr;
         }
-        return reinterpret_cast<godot::GodotInstance *>(godot::internal::get_object_instance_binding(instance));
+        auto *binding = reinterpret_cast<godot::GodotInstance *>(godot::internal::get_object_instance_binding(instance));
+        if (!binding) {
+            func_libgodot_destroy_godot_instance(instance);
+        }
+        return binding;
     }
 
     void destroy_godot_instance(godot::GodotInstance* instance) {
@@ -122,7 +126,11 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
-    instance->start();
+    if (!instance->start() || !instance->is_started()) {
+        fprintf(stderr, "Godot did not start the scene loop\n");
+        libgodot.destroy_godot_instance(instance);
+        return EXIT_FAILURE;
+    }
     while (!instance->iteration()) {}
     libgodot.destroy_godot_instance(instance);
 

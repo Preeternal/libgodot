@@ -35,9 +35,9 @@ For the default graphics and optimization, combined packages go to
 for other directories and Maven suffixes. Engine archive
 names contain `-no-record` or `-with-recording`; the XCFramework's internal
 name remains `libgodot.xcframework`. C++ binding archive names are unchanged.
-Use separate clean build checkouts when producing both variants: intermediate
-engine and framework paths are shared, and every Simulator archive discovered
-by the packager must match the selected variant.
+Use the [sequential build](CI.md#local-release-packaging) for a shared set.
+Concurrent runs require separate checkouts because the engine and framework
+paths are shared.
 
 The default Maven candidate is
 `com.migeran.libgodot:godot:4.8.0.preeternal.1-rc.1`.
@@ -47,6 +47,11 @@ Local release packaging accepts a `GODOT_PUBLISH_VERSION` base starting with
 coordinate for changed binaries and keep existing releases immutable.
 
 ## Validation
+
+The manifest verifier reopens each package. Recording builds must retain
+`AudioUnitRender` on Apple or `SL_IID_RECORD` on Android as well as playback.
+For no-record, the verifier compares each binary's digest, size and playback
+references against the audit. These checks cannot establish runtime behavior.
 
 Before packaging, no-record builds scan each native library for microphone
 API references and require audio output references. iOS checks cover both
