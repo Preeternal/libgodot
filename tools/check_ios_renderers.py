@@ -12,6 +12,7 @@ import subprocess
 from mobile_profile import profile
 
 
+ANGLE_WINDOW = "DisplayServerEmbeddedIOSANGLE"
 DRIVERS = ("RenderingDeviceDriverMetal", "RenderingContextDriverMetal")
 ENTRY_POINTS = {
     "_libgodot_create_godot_instance",
@@ -22,8 +23,9 @@ ENTRY_POINTS = {
 
 def policy(slice_name):
     drivers = profile("ios")["drivers" if slice_name == "device" else "simulator_drivers"]
-    return {"driver": drivers[0], "rendering_method": "mobile" if "metal" in drivers else "gl_compatibility",
-            "expected_build_flags": {name: name in drivers for name in ("metal", "opengl3", "vulkan")}}
+    return {"driver": drivers[0], "available_drivers": drivers, "rendering_method": "mobile" if "metal" in drivers else "gl_compatibility",
+            "expected_build_flags": {name: name in drivers for name in ("metal", "opengl3", "vulkan")}
+                                     | {"angle": "opengl3_angle" in drivers}}
 
 
 def gl_drivers(text: str) -> tuple[str, str]:
@@ -53,6 +55,16 @@ def driver_symbols(text: str, slice_name: str, *, linked=False) -> dict:
         "22gl_window_make_current" in name for name in evidence["DisplayServerEmbeddedIOS"]
     ):
         raise ValueError("Missing defined opengl3 window binding in DisplayServerEmbeddedIOS")
+    angle = [name for name in defined if f"{len(ANGLE_WINDOW)}{ANGLE_WINDOW}" in name]
+    if not flags["angle"] and (angle or "_gladLoadGLES2" in defined or "_eglGetPlatformDisplay" in defined):
+        raise ValueError(f"Unexpected ANGLE implementation in {slice_name}")
+    if flags["angle"] and not linked:
+        for method in ("_initialize_egl", "_attach_window", "_detach_window", "gl_window_make_current", "swap_buffers"):
+            if not any(f"{len(method)}{method}" in name for name in angle):
+                raise ValueError(f"Missing ANGLE window method: {method}")
+        if not {"_gladLoadGLES2", "_gladLoadGLES2UserPtr"}.issubset(defined):
+            raise ValueError("Missing GLAD loaders for ANGLE and EAGL")
+        evidence[ANGLE_WINDOW] = sorted(angle)
     return evidence
 
 
@@ -86,6 +98,7 @@ def command(*args: str) -> str:
 def xcframework_record(directory: Path, required_slices=("device", "simulator")) -> dict:
     info = plistlib.loads((directory / "Info.plist").read_bytes())
     result = []
+    seen = set()
     for library in info["AvailableLibraries"]:
         if library["SupportedPlatform"] != "ios":
             raise ValueError("Expected iOS-only XCFramework")
@@ -93,12 +106,17 @@ def xcframework_record(directory: Path, required_slices=("device", "simulator"))
         if variant not in (None, "simulator"):
             raise ValueError(f"Unsupported iOS variant: {variant}")
         slice_name = "simulator" if variant else "device"
+        if slice_name in seen:
+            raise ValueError(f"Duplicate iOS slice: {slice_name}")
+        seen.add(slice_name)
         identifier = library["LibraryIdentifier"]
         framework = directory / identifier / library["LibraryPath"]
         binary = framework / framework.stem
         architectures = command("lipo", "-archs", str(binary)).split()
         if sorted(architectures) != sorted(library["SupportedArchitectures"]):
             raise ValueError(f"XCFramework architecture metadata differs from binary: {identifier}")
+        if policy(slice_name)["expected_build_flags"]["angle"] and architectures != ["arm64"]:
+            raise ValueError("ANGLE requires an arm64-only Simulator slice")
         for arch in architectures:
             symbols = command("nm", "-arch", arch, "-gU", str(binary))
             exports = {parts[-1] for line in symbols.splitlines()
@@ -111,6 +129,8 @@ def xcframework_record(directory: Path, required_slices=("device", "simulator"))
                 raise ValueError(f"Expected iOS 15.0 deployment target in {identifier}/{arch}, got {minimum}")
             flags = policy(slice_name)["expected_build_flags"]
             backends = [name for driver, name in (("metal", "Metal"), ("opengl3", "OpenGLES")) if flags[driver]]
+            if flags["angle"]:
+                backends.append("Metal")
             for backend in backends:
                 if f"/{backend}.framework/" not in dependencies or "/QuartzCore.framework/" not in dependencies:
                     raise ValueError(f"Missing linked {backend}/QuartzCore framework: {identifier}/{arch}")
@@ -119,14 +139,30 @@ def xcframework_record(directory: Path, required_slices=("device", "simulator"))
             types = command("strings", "-arch", arch, "-a", str(binary))
             drivers = gl_drivers(types)
             evidence = {"defined_methods": driver_symbols(symbols, slice_name, linked=True)}
+            imports = set(command("nm", "-arch", arch, "-u", str(binary)).split())
+            angle_type = f"{len(ANGLE_WINDOW)}{ANGLE_WINDOW}"
+            markers = (angle_type, "ANGLE Metal Renderer", "eglCreateWindowSurface", "eglSwapBuffers")
+            if any(re.match(r"_egl[A-Z]", name) for name in imports | exports):
+                raise ValueError(f"Unresolved or public EGL entry points: {identifier}/{arch}")
+            if flags["angle"]:
+                if (not all(marker in types for marker in markers) or "_MTLCreateSystemDefaultDevice" not in imports
+                        or any(re.match(r"_gl[A-Z]", name) for name in imports | exports)):
+                    raise ValueError(f"Missing or conflicting static ANGLE Metal implementation: {identifier}/{arch}")
+                evidence["angle_metal"] = list(markers)
+            elif angle_type in types or "ANGLE Metal Renderer" in types:
+                raise ValueError(f"Unexpected ANGLE implementation: {identifier}/{arch}")
             if flags["opengl3"]:
                 required_types = [str(len(name)) + name for name in drivers]
                 if not set(required_types).issubset(types.splitlines()):
                     raise ValueError(f"Missing compiled GL backend type identities: {identifier}/{arch}")
-                imports = command("nm", "-arch", arch, "-u", str(binary))
                 gl_call = "_glCheckFramebufferStatus" if drivers[0] == "DisplayServerEmbeddedIOS" else "_glGetError"
                 required_imports = ("_OBJC_CLASS_$_EAGLContext", "_OBJC_CLASS_$_CAEAGLLayer", gl_call)
-                if not set(required_imports).issubset(imports.split()):
+                if flags["angle"]:
+                    # The dual-provider slice resolves Apple's functions in the OpenGLES image only.
+                    required_imports = (*required_imports[:2], "_dlopen", "_dlsym", "_OBJC_CLASS_$_CAMetalLayer")
+                    if "/System/Library/Frameworks/OpenGLES.framework/OpenGLES" not in types:
+                        raise ValueError(f"Missing EAGL GLAD provider: {identifier}/{arch}")
+                if not set(required_imports).issubset(imports):
                     raise ValueError(f"Missing EAGL/OpenGL imports: {identifier}/{arch}")
                 evidence.update(type_identities=required_types, system_imports=list(required_imports))
             elif "15RasterizerGLES3" in types.splitlines():

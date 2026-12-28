@@ -16,6 +16,11 @@ on:
         type: choice
         default: standard
         options: [standard, gles, metal]
+      ios_simulator:
+        description: arm64 iOS Simulator GLES providers (angle also keeps system EAGL)
+        type: choice
+        default: eagl
+        options: [eagl, angle]
       optimization:
         description: Mobile engine optimization
         type: choice
@@ -36,6 +41,7 @@ env:
   PYTHONHASHSEED: '0'
   LIBGODOT_ANDROID_GRAPHICS: ${{ inputs.android_graphics || 'standard' }}
   LIBGODOT_IOS_GRAPHICS: ${{ inputs.ios_graphics || 'standard' }}
+  LIBGODOT_IOS_SIMULATOR: ${{ inputs.ios_simulator || 'eagl' }}
   LIBGODOT_OPTIMIZE: ${{ inputs.optimization || 'speed_trace' }}
   LIBGODOT_AUDIO_VARIANT: ${{ inputs.audio_variant || 'no-record' }}
   ARTIFACT_SUFFIX: ${{ inputs.audio_variant == 'with-recording' && '-with-recording' || '-no-record' }}
@@ -201,7 +207,9 @@ jobs:
 
       - name: Select mobile artifact and cache keys
         if: matrix.platform != 'macos'
-        run: python3 tools/mobile_profile.py ci ${{ matrix.platform }} >> "$GITHUB_ENV"
+        run: |
+          if [[ "${{ matrix.id }}" == ios-device ]]; then export LIBGODOT_IOS_SIMULATOR=eagl; fi
+          python3 tools/mobile_profile.py ci ${{ matrix.platform }} >> "$GITHUB_ENV"
 
       - name: Restore SCons cache
         uses: actions/cache/restore@v6
@@ -546,7 +554,7 @@ jobs:
       - name: Download iOS native libraries
         uses: actions/download-artifact@v8
         with:
-          name: libgodot-ios-device${{ env.ARTIFACT_SUFFIX }}
+          name: libgodot-ios-device${{ env.IOS_DEVICE_SUFFIX }}
           path: ci-input/device
 
       - name: Download iOS simulator library
@@ -581,6 +589,10 @@ jobs:
             godot/bin/libgodot.ios.template_release.arm64.a
           cp ci-input/simulator/libgodot.ios.template_release.arm64.simulator.a \
             godot/bin/libgodot.ios.template_release.arm64.simulator.a
+
+      - name: Fetch pinned Simulator ANGLE libraries
+        if: env.LIBGODOT_IOS_SIMULATOR == 'angle'
+        run: python3 tools/ios_angle.py --download
 
       - name: Package iOS frameworks and bindings
         shell: bash

@@ -149,6 +149,12 @@ then
     lib_suffix="a"
     if [ $simulator -eq 1 ]
     then
+        if [[ "${LIBGODOT_IOS_SIMULATOR:-eagl}" == angle ]]; then
+            if [[ "${target_arch:-arm64}" != arm64 ]] || ! grep -q ANGLE_ENABLED "$GODOT_DIR/platform/ios/detect.py"; then
+                echo 'Simulator ANGLE requires arm64 and an engine pin with embedded iOS ANGLE support.' >&2
+                exit 1
+            fi
+        fi
         target_build_options="$target_build_options ios_simulator=true"
     fi
     if [ "$target_arch" = "" ]

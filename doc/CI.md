@@ -66,7 +66,9 @@ The godot-cpp pin defaults to iOS 12, which the Xcode 27 libc++ headers
 flag as unsupported.
 
 After stripping, both engine slices must target iOS 15.0. GLES requires
-rasterizer type identities and EAGL/GL imports. Metal requires defined Metal
+rasterizer type identities and evidence of the EAGL provider. The optional
+dual-provider Simulator slice uses GLAD and checks the Apple loader, ANGLE
+window type, EGL entry table, Metal renderer and private symbol boundary. Metal requires defined Metal
 driver methods. System framework dependencies alone cannot identify a driver. The macOS lifecycle host runs each scenario
 in a separate process and checks its own success marker (`reject`, `unstarted`,
 `stop`, `destroy`, `recreate`, `recover`).
@@ -161,13 +163,14 @@ requests build only the defaults. Each run builds one selected configuration.
 | --- | --- | --- | --- |
 | `LIBGODOT_ANDROID_GRAPHICS` | `android_graphics` | `standard` (GLES + Vulkan) | `gles`, `vulkan` |
 | `LIBGODOT_IOS_GRAPHICS` | `ios_graphics` | `standard` (Metal + GLES) | `gles`, `metal` |
+| `LIBGODOT_IOS_SIMULATOR` | `ios_simulator` | `eagl` (system GLES) | `angle` (EAGL and ANGLE on Metal) |
 | `LIBGODOT_OPTIMIZE` | `optimization` | `speed_trace` (-O2) | `size` (-Os) |
 | `LIBGODOT_AUDIO_VARIANT` | `audio_variant` | `no-record` | `with-recording` |
 
 Graphics values other than `standard` select a single device driver. GLES-only
 devices set `rendering_device=no`. On the pinned Android engine, disabling
 Vulkan alone leaves an RD destructor calling a Vulkan-only function.
-Simulator always uses GLES with the existing RD setting. ANGLE is unsupported.
+Simulator always uses GLES with the existing RD setting. Its provider selection is independent of the device profile.
 Single-driver engines cannot fall back to a driver omitted at build time.
 Confirm support on the intended hardware before distribution.
 
@@ -200,3 +203,42 @@ graphics leaves those coordinates unchanged. Single-platform directories
 start with the platform. Combined custom directories include both selections.
 Rebuilding replaces the selected directory after verification. Keep published
 binaries immutable and use a fresh Maven base version for a new release.
+
+### Optional arm64 Simulator ANGLE
+
+The manual workflow fetches the [pinned Simulator ZIP](https://github.com/godotengine/godot-angle-static/releases/tag/chromium%2F8118.1)
+only in the iOS packaging job when selected. For local builds, fetch it once
+before packaging. The download and the packager both verify the SHA-256
+in [mobile_profile.py](../tools/mobile_profile.py). The packager checks the
+three archive names and their Mach-O architectures and platforms.
+
+```sh
+export LIBGODOT_IOS_SIMULATOR=angle
+./build_prebuilt_release.sh --platform ios --plan
+python3 tools/ios_angle.py --download
+./build_prebuilt_release.sh --platform ios
+python3 tools/artifact_manifest.py build/prebuilt/release/ios-sim-angle-no-record --verify
+```
+
+The Simulator artifact, engine cache and combined package add `-sim-angle`
+before the audio suffix. The device artifact and its cache keep the original
+name. The package contains one Simulator slice. Static libANGLE, libEGL and
+libGLES are linked only into that slice. The pinned release relies on the
+engine's ASTC decoder and needs a [thread naming function](../tools/angle_thread_name.cpp).
+The Simulator framework exposes the three LibGodot entry points and keeps
+the GL providers private. Before redistribution include the applicable notices
+for [the build configuration](https://github.com/godotengine/godot-angle-static/blob/f02e3f66285540f57ac344f5a82234ab58373175/LICENSE.md),
+[ANGLE](../godot/thirdparty/angle/LICENSE) and bundled third-party code.
+
+Pass `--rendering-method gl_compatibility` with one of these arguments before
+creating the instance. Set layer bounds and contents scale before attachment.
+
+| Driver | Layer | GL entry points |
+| --- | --- | --- |
+| `--rendering-driver opengl3` (default GLES) | CAEAGLLayer | Apple OpenGLES |
+| `--rendering-driver opengl3_angle` | CAMetalLayer | ANGLE via eglGetProcAddress |
+
+The Godot Metal driver stays disabled on Simulator. The ANGLE path logs
+the EGL vendor and GL renderer through the existing logger. Initialization
+failure does not retry with EAGL. To build the control SDK, unset
+`LIBGODOT_IOS_SIMULATOR`. Neither device nor Android requires these archives.

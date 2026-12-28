@@ -44,7 +44,7 @@ def audio_variant(profile: str) -> str:
 
 
 def profiles(stage):
-    return {platform: mobile_profile.profile(platform) for platform in mobile_profile.GRAPHICS
+    return {platform: mobile_profile.profile(platform, device_only=stage == "ios-device") for platform in mobile_profile.GRAPHICS
             if stage.startswith(platform) or stage == "android-ios-local"}
 
 
@@ -134,7 +134,8 @@ def main() -> None:
         "build_scripts_sha256": {name: digest(ROOT / name) for name in
             ("build_libgodot.sh", "build_libgodot_xcframework.sh", "build_godotcpp_android.sh",
              "build_godotcpp_xcframework.sh", "build_prebuilt_release.sh", "tools/package_android.py",
-             "tools/mobile_profile.py", "tools/check_android_renderers.py", "tools/check_elf_alignment.py",
+             "tools/mobile_profile.py", "tools/ios_angle.py", "tools/angle_thread_name.cpp",
+             "tools/check_android_renderers.py", "tools/check_elf_alignment.py",
              "tools/prebuilt.init.gradle", "tools/prepare_godotcpp_api.py",
              "tools/check_android_cpp_abi.py", "tools/check_ios_renderers.py", "tools/check_no_record.py")},
         "contract_sha256": contract,

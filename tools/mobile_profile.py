@@ -6,6 +6,9 @@ import json
 import os
 import re
 
+ANGLE_VERSION = "chromium/8118.1"
+ANGLE_SHA256 = "ed7581a64950126648d98f922a16f6b4d8e896b666f1bea778568fbe0485f32d"
+
 GRAPHICS = {
     "android": {"standard": ("opengl3", "vulkan"), "gles": ("opengl3",), "vulkan": ("vulkan",)},
     "ios": {"standard": ("metal", "opengl3"), "gles": ("opengl3",), "metal": ("metal",)},
@@ -23,7 +26,11 @@ def audio_variant():
     return choice("LIBGODOT_AUDIO_VARIANT", ("no-record", "with-recording"))
 
 
-def profile(platform):
+def simulator_backend():
+    return choice("LIBGODOT_IOS_SIMULATOR", ("eagl", "angle"))
+
+
+def profile(platform, *, device_only=False):
     graphics = choice(f"LIBGODOT_{platform.upper()}_GRAPHICS", GRAPHICS[platform])
     optimize = choice("LIBGODOT_OPTIMIZE", ("speed_trace", "size"))
     audio = audio_variant()
@@ -34,8 +41,12 @@ def profile(platform):
         "lto": "none" if platform == "android" else "full",
         "drivers": drivers, "rendering_device": graphics != "gles",
     }
-    if platform == "ios":
+    if platform == "ios" and not device_only:
         result["simulator_drivers"] = ["opengl3"]
+        if simulator_backend() == "angle":
+            result["simulator_drivers"].append("opengl3_angle")
+            result["simulator_angle"] = {"version": ANGLE_VERSION, "sha256": ANGLE_SHA256}
+            result["id"] = f"ios-{graphics}-{optimize}-sim-angle-{audio}"
         result["simulator_rendering_device"] = True
     return result
 
@@ -45,6 +56,8 @@ def flags(platform, simulator=False, release=True):
     drivers = config["simulator_drivers" if simulator else "drivers"]
     keys = ("opengl3", "vulkan", "metal") if platform == "ios" else ("opengl3", "vulkan")
     args = [key + ("=yes" if key in drivers else "=no") for key in keys]
+    if platform == "ios":
+        args.append("angle=yes" if "opengl3_angle" in drivers else "angle=no")
     # GLES-only devices need no RD. Keep the standard Simulator configuration.
     rd = config["simulator_rendering_device" if simulator else "rendering_device"]
     if not rd:
@@ -62,7 +75,8 @@ def variant(platform):
 
 
 def suffix(platform):
-    return variant(platform) + "-" + audio_variant()
+    simulator = "-sim-angle" if platform == "ios" and simulator_backend() == "angle" else ""
+    return variant(platform) + simulator + "-" + audio_variant()
 
 
 def maven_version(base):
@@ -95,6 +109,8 @@ def main():
             print(maven_version(os.environ["GODOT_PUBLISH_VERSION"]))
         else:
             print("ARTIFACT_SUFFIX=" + suffix(args.platform))
+            if args.platform == "ios":
+                print("IOS_DEVICE_SUFFIX=" + variant("ios") + "-" + audio_variant())
             if args.platform == "android":
                 print("GODOT_PUBLISH_VERSION=" + maven_version(os.environ["GODOT_PUBLISH_VERSION"]))
     except ValueError as error:

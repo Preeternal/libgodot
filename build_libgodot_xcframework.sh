@@ -119,12 +119,32 @@ if [ "$target_build" -eq 1 ]; then
     validate_ios_archive "$GODOT_DIR/bin/libgodot.ios.$target$suffix.arm64.a" device
 fi
 if [ "$simulator" -eq 1 ]; then
+    if [[ "${LIBGODOT_IOS_SIMULATOR:-eagl}" == angle ]]; then
+        if [[ ! -s "$GODOT_DIR/bin/libgodot.ios.$target$suffix.arm64.simulator.a" ||
+              -e "$GODOT_DIR/bin/libgodot.ios.$target$suffix.x86_64.simulator.a" ]]; then
+            echo "ANGLE requires only the arm64 Simulator archive." >&2
+            exit 1
+        fi
+        python3 "$BASE_DIR/tools/ios_angle.py" --stage "$validation_dir"
+    fi
     for simarch in arm64 x86_64; do
         archive="$GODOT_DIR/bin/libgodot.ios.$target$suffix.$simarch.simulator.a"
         if [ -f "$archive" ]; then
             validate_ios_archive "$archive" simulator
         fi
     done
+    if [[ "${LIBGODOT_IOS_SIMULATOR:-eagl}" == angle ]]; then
+        xcrun --sdk iphonesimulator clang++ -target arm64-apple-ios15.0-simulator -std=c++17 \
+            -c "$BASE_DIR/tools/angle_thread_name.cpp" -o "$validation_dir/angle_thread_name.o"
+        simulator_ldflags+=" \"$validation_dir/angle_thread_name.o\""
+        for name in ANGLE EGL GLES; do
+            simulator_ldflags+=" \"$validation_dir/lib$name.ios.arm64.simulator.a\""
+        done
+        # Keep static EGL/GLES entry points private to the framework.
+        for symbol in create_godot_instance create_godot_instance_with_logger destroy_godot_instance; do
+            simulator_ldflags+=" -Wl,-exported_symbol,_libgodot_$symbol"
+        done
+    fi
 fi
 
 cp $BUILD_DIR/gdextension/gdextension_interface.h $LIBGODOT_FRAMEWORK_DIR/libgodot/gdextension_interface.h
@@ -143,7 +163,7 @@ cp -a $GODOT_DIR/bin/libgodot.ios.$target$suffix.arm64.a $LIBGODOT_FRAMEWORK_DIR
 rm -rf $BUILD_DIR/libgodot.framework*
 rm -rf $BUILD_DIR/ios_${target}
 cd $LIBGODOT_FRAMEWORK_DIR
-xcodebuild -scheme libgodot -configuration $config -destination 'generic/platform=iOS' \
+xcodebuild -scheme libgodot -derivedDataPath "$BUILD_DIR/DerivedData" -configuration $config -destination 'generic/platform=iOS' \
     CODE_SIGNING_ALLOWED=NO ARCHS=arm64 "OTHER_LDFLAGS=$device_ldflags" clean build
 
 cd $BASE_DIR
@@ -172,7 +192,7 @@ then
         rm -rf $BUILD_DIR/libgodot.framework*
         cd $LIBGODOT_FRAMEWORK_DIR
         simulator_archs="$(lipo -archs "$LIBGODOT_FRAMEWORK_DIR/libgodot/libgodot.a")"
-        xcodebuild -scheme libgodot -configuration $config -destination 'generic/platform=iOS Simulator' \
+        xcodebuild -scheme libgodot -derivedDataPath "$BUILD_DIR/DerivedData" -configuration $config -destination 'generic/platform=iOS Simulator' \
             CODE_SIGNING_ALLOWED=NO "ARCHS=$simulator_archs" "OTHER_LDFLAGS=$simulator_ldflags" clean build
 
         cd $BASE_DIR
@@ -182,18 +202,23 @@ then
     fi
 fi
 
-inputs=""
-for d in $BUILD_DIR/ios_${target}*
-do
-    inputs="$inputs -framework $d/libgodot.framework"
-    inputs="$inputs -debug-symbols $d/libgodot.framework.dSYM"
+inputs=()
+for slice in device simulator; do
+    d="$BUILD_DIR/ios_${target}"
+    if [[ "$slice" == simulator ]]; then
+        [[ "$simulator" == 1 ]] || continue
+        d+=_simulator
+    else
+        [[ "$target_build" == 1 ]] || continue
+    fi
+    inputs+=(-framework "$d/libgodot.framework" -debug-symbols "$d/libgodot.framework.dSYM")
 done
 
 tmp_dir="$(mktemp -d)"
 
 
 xcodebuild -create-xcframework \
-    $inputs \
+    "${inputs[@]}" \
     -output "$tmp_dir/libgodot.xcframework"
 
 if [ "$target" = "template_release" ]

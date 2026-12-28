@@ -59,7 +59,7 @@ class ArtifactsTest(unittest.TestCase):
                 path.chmod(0o755)
             symbols = root / "symbols.txt"
             marker = root / "framework-link-invoked"
-            env = dict(os.environ, LIBGODOT_IOS_GRAPHICS="standard", PATH=str(commands) + os.pathsep + os.environ["PATH"],
+            env = dict(os.environ, LIBGODOT_IOS_GRAPHICS="standard", LIBGODOT_IOS_SIMULATOR="eagl", PATH=str(commands) + os.pathsep + os.environ["PATH"],
                        SDL_TEST_SYMBOLS=str(symbols), SDL_TEST_LINK_MARKER=str(marker),
                        LIBGODOT_AUDIO_VARIANT="with-recording")
             exports = ("0000 T _libgodot_create_godot_instance\n"

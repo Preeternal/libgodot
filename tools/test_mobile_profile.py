@@ -56,6 +56,32 @@ class MobileProfileTest(unittest.TestCase):
         self.assertIn(BASE, versions)
         self.assertIn(BASE + "-with-recording", versions)
 
+    def test_simulator_angle_does_not_change_device_or_android(self):
+        ids, suffixes = set(), set()
+        for graphics, optimize, audio in itertools.product(
+                ("standard", "gles", "metal"), ("speed_trace", "size"), ("no-record", "with-recording")):
+            options = {"LIBGODOT_IOS_GRAPHICS": graphics, "LIBGODOT_OPTIMIZE": optimize, "LIBGODOT_AUDIO_VARIANT": audio}
+            with self.subTest(options), mock.patch.dict(os.environ, options, clear=True):
+                device = artifact_manifest.profiles("ios-device")
+                iphone = flags("ios")
+                android = (profile("android"), flags("android"), maven_version(BASE))
+                self.assertIn("angle=no", iphone)
+                for backend in ("eagl", "angle"):
+                    os.environ["LIBGODOT_IOS_SIMULATOR"] = backend
+                    selected = profile("ios")
+                    ids.add(selected["id"])
+                    suffixes.add(suffix("ios"))
+                    self.assertEqual(flags("ios"), iphone)
+                    self.assertEqual(artifact_manifest.profiles("ios-device"), device)
+                    self.assertEqual((profile("android"), flags("android"), maven_version(BASE)), android)
+                    angle = backend == "angle"
+                    self.assertEqual(selected["simulator_drivers"], ["opengl3", "opengl3_angle"] if angle else ["opengl3"])
+                    self.assertIn("angle=yes" if angle else "angle=no", flags("ios", True))
+                    self.assertIn("metal=no", flags("ios", True))
+                    self.assertEqual("simulator_angle" in selected, angle)
+        self.assertEqual(len(ids), 24)
+        self.assertEqual(len(suffixes), 24)
+
     def test_release_plan(self):
         env = {key: value for key, value in os.environ.items() if not key.startswith("LIBGODOT_")}
         env["GODOT_PUBLISH_VERSION"] = BASE
@@ -76,7 +102,12 @@ class MobileProfileTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("release/ios-metal-speed_trace-with-recording", result.stdout)
         self.assertNotIn("com.migeran", result.stdout)
-        for bad in (dict(LIBGODOT_ANDROID_GRAPHICS="metal"), dict(LIBGODOT_IOS_GRAPHICS="angle"),
+        result = plan("--platform", "ios", LIBGODOT_IOS_SIMULATOR="angle")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("release/ios-sim-angle-no-record", result.stdout)
+        self.assertIn("metal=yes angle=no", result.stdout)
+        self.assertIn("metal=no angle=yes", result.stdout)
+        for bad in (dict(LIBGODOT_IOS_SIMULATOR="metal"), dict(LIBGODOT_ANDROID_GRAPHICS="metal"), dict(LIBGODOT_IOS_GRAPHICS="angle"),
                     dict(LIBGODOT_OPTIMIZE="fast"), dict(LIBGODOT_AUDIO_VARIANT="silent"),
                     dict(GODOT_PUBLISH_VERSION=BASE + "-gles-size")):
             with self.subTest(bad):
