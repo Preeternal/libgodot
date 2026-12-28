@@ -1,9 +1,10 @@
 # Continuous integration
 
 The [build workflow](../.github/workflows/libgodot_builds.yml) runs on pushes to
-`libgodot_47`, pull requests and manual dispatch. It checks out the exact Godot
-and godot-cpp submodule commits over HTTPS. These jobs do not use SwiftGodot or
-SwiftGodotKit.
+`libgodot_47` and `libgodot_48`, pull requests and manual dispatch. Each run
+checks out the exact Godot and godot-cpp commits pinned by the SDK over HTTPS.
+Check the build manifest for the engine revision during a version transition.
+These jobs do not use SwiftGodot or SwiftGodotKit.
 
 Mobile targets default to the [no-record audio variant](Audio-variants.md).
 Manual dispatch can select `with-recording`; both variants retain playback.

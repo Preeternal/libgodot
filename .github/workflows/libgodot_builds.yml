@@ -1,8 +1,8 @@
-name: LibGodot 4.7 Builds
+name: LibGodot Builds
 
 on:
   push:
-    branches: [libgodot_47]
+    branches: [libgodot_47, libgodot_48]
   pull_request:
   workflow_dispatch:
     inputs:

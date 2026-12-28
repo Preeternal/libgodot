@@ -60,7 +60,9 @@ class NoRecordTest(unittest.TestCase):
         self.assertIn("input_start() override", header)
 
     def test_ios_session_cannot_select_record_capable_categories(self):
-        path = "drivers/apple_embedded/app_delegate_service.mm"
+        path = "drivers/apple_embedded/godot_app_delegate_service_apple_embedded.mm"
+        if not (ROOT / "godot" / path).is_file():
+            path = "drivers/apple_embedded/app_delegate_service.mm"  # Godot 4.7
         stripped = preprocess(path, True)
         full = preprocess(path, False)
         for token in ("AVAudioSessionCategoryRecord", "AVAudioSessionCategoryPlayAndRecord", "AVAudioSessionCategoryMultiRoute"):
@@ -82,7 +84,10 @@ class NoRecordTest(unittest.TestCase):
     def test_server_rejects_capture_before_marking_it_active(self):
         source = preprocess("servers/audio/audio_server.cpp", True)
         function = source.split("Error AudioServer::set_input_device_active(bool p_is_active) {", 1)[1].split("\n}", 1)[0]
-        self.assertLess(function.index("return ERR_UNAVAILABLE"), function.index("input_device_active = true"))
+        # 4.8 sets the active flag from the result of input_start().
+        rejected = function.index("return ERR_UNAVAILABLE")
+        self.assertLess(rejected, function.index("input_device_active = "))
+        self.assertLess(rejected, function.index("->input_start()"))
         self.assertNotIn("--disable-audio-recording", source)
 
     def test_binary_gate_rejects_every_microphone_reference(self):

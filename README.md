@@ -112,8 +112,8 @@ target_include_directories(godot-cpp INTERFACE
 ## Continuous integration
 
 The [build workflow](.github/workflows/libgodot_builds.yml) runs on pushes to
-`libgodot_47`, pull requests and manual dispatch. It builds a macOS editor to
-generate the API, then builds and packages the mobile libraries. The
+`libgodot_47` and `libgodot_48`, pull requests and manual dispatch. It builds
+a macOS editor to generate the API, then packages the mobile libraries. The
 [contract checks](.github/workflows/libgodot_contract.yml) cover public headers,
 generated bindings and engine lifecycle on macOS.
 
