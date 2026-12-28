@@ -89,7 +89,8 @@ validate_ios_archive() {
         python3 "$BASE_DIR/tools/check_no_record.py" --platform ios --library "$archive" \
             --manifest "$validation_dir/$slice_name-no-record-audit.json"
     fi
-    nm -gU "$archive" > "$validation_dir/symbols.txt"
+    # Keep undefined references so the validator can check SDL's optional iOS helpers.
+    nm -g "$archive" > "$validation_dir/symbols.txt"
     python3 "$GODOT_DIR/tests/libgodot/check_library.py" \
         --platform ios --target "$target" --library-type static_library \
         --require-ios-sdl --revision "$(git -C "$GODOT_DIR" rev-parse HEAD)" \

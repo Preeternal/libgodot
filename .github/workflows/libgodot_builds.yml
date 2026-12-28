@@ -274,8 +274,9 @@ jobs:
             library="$(find "$RESULTS" -name 'libgodot.ios.*.a' -print -quit)"
             test -n "$library"
             test "$(lipo -archs "$library")" = arm64
-            nm -gU "$library" > "$RESULTS/symbols.txt"
-            if grep -Eq '[[:space:]]_main$' "$RESULTS/symbols.txt"; then
+            # Keep undefined references for the SDL check, but only reject a defined entry point.
+            nm -g "$library" > "$RESULTS/symbols.txt"
+            if grep -Eq '[[:space:]]T[[:space:]]+_main$' "$RESULTS/symbols.txt"; then
               echo 'Standalone _main must not be exported by the iOS library'
               exit 1
             fi

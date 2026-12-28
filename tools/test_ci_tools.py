@@ -46,7 +46,7 @@ class ArtifactsTest(unittest.TestCase):
                 "uname": "echo Darwin\n",
                 "sysctl": "echo 2\n",
                 "git": "echo " + "a" * 40 + "\n",
-                "nm": 'cat "$SDL_TEST_SYMBOLS"\n',
+                "nm": 'if [ "$1" = -g ]; then cat "$SDL_TEST_SYMBOLS"; else grep -v " U " "$SDL_TEST_SYMBOLS"; fi\n',
                 "xcodebuild": 'touch "$SDL_TEST_LINK_MARKER"\nexit 77\n',
                 # macOS uses sed -i ''; header rewriting is unrelated to this gate.
                 "sed": "exit 0\n",
