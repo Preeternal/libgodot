@@ -68,7 +68,7 @@ LIBGODOT_ANDROID_GRAPHICS=gles LIBGODOT_OPTIMIZE=size ./build_prebuilt_release.s
 ## Building from source
 
 The examples assume a macOS host with Python 3.14+, SCons and Xcode. Android builds
-also require the Android SDK and NDK. See the [profile workflow](.github/workflows/libgodot_profile.yml)
+also require the Android SDK and NDK. See the [profile workflow](.github/workflows/libgodot_48_profile.yml)
 for the toolchain setup.
 
 Generate the API once, then run the command for your target.
@@ -129,13 +129,15 @@ target_include_directories(godot-cpp INTERFACE
 
 ## Continuous integration
 
-The [build workflow](.github/workflows/libgodot_builds.yml) runs on pushes to
-`libgodot_47` and `libgodot_48`, pull requests and manual dispatch. On 4.8,
+The [build workflow](.github/workflows/libgodot_48_builds.yml) runs on pushes to
+`libgodot_48`, pull requests into that branch, pull requests from it to
+`master`, and manual dispatch. On 4.8,
 Linux generates the shared API once. Android builds and packages on Linux
 even when macOS runners are unavailable. iOS packages separately on macOS. The
-[contract checks](.github/workflows/libgodot_contract.yml) cover public headers,
+[contract checks](.github/workflows/libgodot_48_contract.yml) cover public headers,
 generated bindings and engine lifecycle on macOS.
-Manual dispatch defaults to both audio profiles and Simulator ANGLE.
+For manual runs, select **LibGodot 4.8 Builds** and choose `libgodot_48`
+under **Use workflow from**. The defaults include both audio profiles and Simulator ANGLE.
 Choose [a release mode](doc/CI.md#github-releases) to build only, prepare a
 draft with all 12 assets or publish after verification. Only the last two
 modes can write to GitHub. The selected tag sets the SDK version and selects

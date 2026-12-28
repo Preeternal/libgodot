@@ -1,4 +1,4 @@
-name: LibGodot profile
+name: LibGodot 4.8 Profile
 
 on:
   workflow_call:

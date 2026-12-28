@@ -1,4 +1,4 @@
-name: LibGodot Contract
+name: LibGodot 4.8 Contract
 
 on:
   workflow_call:

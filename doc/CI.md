@@ -1,14 +1,15 @@
 # Continuous integration
 
-The [build workflow](../.github/workflows/libgodot_builds.yml) runs on pushes to
-`libgodot_47` and `libgodot_48`, pull requests and manual dispatch. Each run
+The [build workflow](../.github/workflows/libgodot_48_builds.yml) runs on pushes to
+`libgodot_48`, pull requests into that branch, pull requests from it to
+`master`, and manual dispatch. Each run
 checks out the exact Godot and godot-cpp commits pinned by the SDK over HTTPS.
 Check the build manifest for the engine revision during a version transition.
 These jobs do not use SwiftGodot or SwiftGodotKit.
 
 Push and pull request builds use the [no-record audio variant](Audio-variants.md).
 Manual dispatch can select graphics, optimization and microphone support.
-Each [profile job](../.github/workflows/libgodot_profile.yml) uses Python 3.14
+Each [profile job](../.github/workflows/libgodot_48_profile.yml) uses Python 3.14
 with the standard Zstd module. The `both` selection runs the profile twice.
 Both audio variants retain playback.
 The host editor and macOS contract jobs keep their regular audio configuration.
@@ -189,8 +190,8 @@ index verification and staging. It also determines the engine version.
 
 ## GitHub releases
 
-Open **Actions → LibGodot Builds → Run workflow** and select the intended
-4.8 branch. Enter the new tag in `release_tag`. For the first candidate,
+Open **Actions → LibGodot 4.8 Builds → Run workflow**. Choose
+**libgodot_48** under **Use workflow from**. Enter the new tag in `release_tag`. For the first candidate,
 use `4.8.0.preeternal.1-rc.1` with the form defaults of `standard` graphics on
 both platforms, `speed_trace`, `ios_simulator=angle` and `audio_variant=both`.
 The last two defaults apply only to manual runs. Push and pull request
@@ -215,7 +216,10 @@ builds use EAGL and playback only and cannot publish.
    `build` accepts an empty tag, using the [local default](../tools/release_version.py).
 3. For `draft` and `publish`, select both audio profiles. The first RC also
    checks the form defaults against its documented package selection.
-   Merge workflow changes into the default branch before releasing.
+   When changing CI, copy the three `.github/workflows/libgodot_48_*.yml`
+   files unchanged to `master`. Keep the existing 4.7 workflows there.
+   Only the selected `libgodot_48` commit supplies the scripts, engine pins
+   and release notes. A new notes file alone needs no update to `master`.
    [GitHub restricts release creation](https://docs.github.com/en/rest/releases/releases#create-a-release)
    when the target commit changes workflows relative to the default branch.
    The build jobs use read-only permissions. Only the final manual release
@@ -234,7 +238,7 @@ With the [GitHub CLI](https://cli.github.com/manual/gh_workflow_run), the
 equivalent dispatch for a build without publication is
 
 ```sh
-gh workflow run libgodot_builds.yml --ref libgodot_48 \
+gh workflow run libgodot_48_builds.yml --ref libgodot_48 \
   -f mode=build -f release_tag=4.8.0.preeternal.1-rc.1 \
   -f android_graphics=standard -f ios_graphics=standard \
   -f ios_simulator=angle -f optimization=speed_trace -f audio_variant=both
@@ -313,7 +317,7 @@ build inputs, without a guarantee of byte-identical rebuilds. The published
 
 ## Mobile release profiles
 
-The local release script and manual **LibGodot Builds** workflow use the
+The local release script and manual **LibGodot 4.8 Builds** workflow use the
 same [profile definitions](../tools/mobile_profile.py). Pushes and pull
 requests build the local defaults below. The manual form selects `angle` and
 `both` by default. Use `--both` for both audio variants locally.
