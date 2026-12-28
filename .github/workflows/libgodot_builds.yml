@@ -36,7 +36,86 @@ permissions:
   contents: read
 
 jobs:
+  api:
+    name: Generate shared API on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      SCONS_VERSION: 4.10.1
+      SCONS_CACHE: ${{ github.workspace }}/.scons_cache
+      PYTHONHASHSEED: '0'
+      GODOT_VERSION_STATUS: preeternal.1-rc.1
+      LIBGODOT_ANDROID_GRAPHICS: ${{ inputs.android_graphics || 'standard' }}
+      LIBGODOT_IOS_GRAPHICS: ${{ inputs.ios_graphics || 'standard' }}
+      LIBGODOT_IOS_SIMULATOR: ${{ inputs.ios_simulator || 'eagl' }}
+      LIBGODOT_OPTIMIZE: ${{ inputs.optimization || 'speed_trace' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: false
+      - name: Checkout exact build submodules
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global url."https://github.com/".insteadOf git@github.com:
+          git submodule sync -- godot godot-cpp
+          git submodule update --init godot godot-cpp
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - run: python -m pip install "scons==${SCONS_VERSION}"
+        shell: bash
+      - name: Preflight build scripts and engine configuration
+        env:
+          AUDIO_SELECTION: ${{ inputs.audio_variant || 'no-record' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in build*.sh; do bash -n "$script"; done
+          if [[ $AUDIO_SELECTION == both ]]; then
+            ./build_prebuilt_release.sh --both --plan
+          else
+            LIBGODOT_AUDIO_VARIANT="$AUDIO_SELECTION" ./build_prebuilt_release.sh --plan
+          fi
+          python3 tools/engine_config.py
+          python3 -B -m unittest discover -s tools -p 'test_*.py' -v
+          mkdir -p ci-results/host
+          PYTHONDONTWRITEBYTECODE=1 python3 godot/tests/libgodot/check_drawables.py -v \
+            2>&1 | tee ci-results/host/drawables.log
+      - uses: actions/cache/restore@v6
+        id: cache
+        with:
+          path: .scons_cache
+          key: l1-v3-linux-api-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: l1-v3-linux-api-${{ runner.arch }}-
+      - name: Install host dependency
+        working-directory: godot
+        shell: bash
+        run: |
+          python3 misc/scripts/install_accesskit.py
+          test -d bin/build_deps/accesskit/include
+      - name: Build once and generate contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./build_libgodot.sh --no-target --host-release --update-api 2>&1 | tee ci-results/host/build.log
+          python3 godot/tests/libgodot/check_api.py build/gdextension/extension_api.json
+          python3 tools/artifact_manifest.py ci-results/host --profile host --flags 'linuxbsd x86_64 editor; accesskit=yes; headless API dump'
+      - uses: actions/cache/save@v6
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: .scons_cache
+          key: l1-v3-linux-api-${{ runner.arch }}-${{ github.sha }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: libgodot-host
+          path: ci-results/host/
+          retention-days: 14
+          compression-level: 1
+
   profile:
+    needs: api
     strategy:
       fail-fast: false
       matrix:
@@ -49,9 +128,13 @@ jobs:
       ios_simulator: ${{ inputs.ios_simulator || 'eagl' }}
       optimization: ${{ inputs.optimization || 'speed_trace' }}
 
+  contract:
+    needs: api
+    uses: ./.github/workflows/libgodot_contract.yml
+
   release-assets:
-    if: inputs.audio_variant == 'both'
-    needs: profile
+    if: success() && inputs.audio_variant == 'both'
+    needs: [profile, contract]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:

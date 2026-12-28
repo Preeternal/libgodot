@@ -15,10 +15,19 @@ The host editor and macOS contract jobs keep their regular audio configuration.
 
 ## Build pipeline
 
-One macOS host job builds the editor and generates the extension API and
-interface headers. Native jobs consume this same verified contract with
-`--no-host`; Android ARM32 and ARM64 libraries build in parallel. Package jobs
-use the native outputs to create the Android AAR/C++ SDK and iOS XCFrameworks.
+On 4.8, one Ubuntu job builds a Linux editor and generates the API and interface
+files for the whole run. Three independent paths consume that verified output.
+
+- Ubuntu builds Android ARM32 and ARM64 in parallel. The Android AAR and C++
+  SDK job waits only for these two ABIs in its audio profile.
+- macOS builds the iPhone and Simulator slices in parallel. Each iOS package
+  job waits only for its two slices.
+- macOS builds a native editor for the lifecycle tests and a debug library
+  once per run. The contract checks use the same API as both mobile SDKs.
+
+If macOS runners are unavailable, successful Android packages remain available
+in Actions even if the overall run fails. Only a successful run with both
+audio profiles can produce the complete [release set](#manual-release-assets).
 
 SCons caches retain compiled objects, including when a later packaging step
 fails. A fixed Python hash seed keeps generated C++ declaration ordering
@@ -83,7 +92,7 @@ checks alone do not establish runtime compatibility.
 
 | Artifact | Contents |
 | --- | --- |
-| libgodot-host | macOS editor, generated API/interface, drawable checks and provenance |
+| libgodot-host | API and interface files generated on Linux, drawable checks, logs and provenance |
 | libgodot-android-arm64 / libgodot-android-arm32 | Native library, C++ runtime, symbols and source/contract manifest for one ABI |
 | libgodot-android | ARM64/ARM32 engine libraries, AAR, local Maven ZIP, per-ABI C++ SDK, separate symbol ZIPs, manifests and logs |
 | libgodot-ios-device | ARM64 device static library, generated contract, source/renderer manifests and tools |
@@ -91,13 +100,14 @@ checks alone do not establish runtime compatibility.
 | libgodot-macos | ARM64 template_debug shared library, editor, generated contract, manifest and tools |
 | libgodot-ios-xcframeworks | Engine and godot-cpp XCFramework archives, engine dSYMs, renderer metadata, native input provenance and logs |
 | libgodot-contract | API/binding compilation and public C ABI lifecycle/recreate diagnostics |
+| libgodot-release-assets | 12 files for manual release, available with `audio_variant=both` after all checks pass |
 
-All workflow artifact names above end in `-no-record` or `-with-recording`.
-Mobile native and package jobs also include the platform's non-default profile
-before that suffix. The host, macOS and reusable contract jobs share the audio
-suffix only. Android packages include a local Maven ZIP, AAR and zipped C++ SDK.
+Only mobile native and package artifacts end in `-no-record` or `-with-recording`.
+Non-default platform profiles appear before that suffix. For example, with
+standard graphics and speed_trace, download `libgodot-android-no-record` for
+the playback-only Maven ZIP, AAR, zipped C++ SDK and separate ABI symbols.
 
-The host editor uses Vulkan with Volk and Metal, so it does not require a
+The macOS editor uses Vulkan with Volk and Metal, so it does not require a
 MoltenVK SDK. `tools/engine_config.py` reads the pinned engine's NDK requirement
 without importing its SCons modules.
 
@@ -182,8 +192,26 @@ For a mobile candidate with both audio variants, Android GLES and Vulkan,
 iPhone Metal and GLES, and arm64 Simulator EAGL and ANGLE, run **LibGodot Builds**
 on the intended 4.8 commit with `android_graphics=standard`, `ios_graphics=standard`,
 `ios_simulator=angle`, `optimization=speed_trace` and `audio_variant=both`.
-Download `libgodot-release-assets` only after both profiles and their contract
-checks pass. The push defaults keep EAGL and playback-only audio. A partial rerun can mix attempts. Rerun all jobs in that case.
+Push builds use EAGL and playback-only audio. They skip release staging.
+If a runner fails, rerun all jobs to keep every input on the same attempt.
+
+If the Actions form shows the older 4.7 inputs, select `libgodot_48`.
+With an authenticated [GitHub CLI](https://cli.github.com/manual/gh_workflow_run),
+you can also dispatch that branch directly from this repository.
+
+```sh
+gh workflow run libgodot_builds.yml --ref libgodot_48 \
+  -f android_graphics=standard -f ios_graphics=standard \
+  -f ios_simulator=angle -f optimization=speed_trace -f audio_variant=both
+```
+
+After both profiles and the shared macOS checks pass, download
+`libgodot-release-assets` from Actions within 14 days. Extract the outer ZIP
+and run `shasum -a 256 -c SHA256SUMS` inside it. Check `revisions.libgodot`
+in `mobile-release.json` against the intended commit. Create the tag at that
+commit and attach all 12 files below individually to the GitHub prerelease.
+Leave the inner ZIPs intact so consumers can fetch them by name. The workflow
+has read-only repository access and creates neither a tag nor a GitHub Release.
 
 For the local equivalent, use a clean Apple Silicon checkout with the pinned
 submodules, Xcode, SCons, Python 3.14+, JDK 17 and Android SDK with the NDK

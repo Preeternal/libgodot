@@ -2,10 +2,6 @@ name: LibGodot Contract
 
 on:
   workflow_call:
-    inputs:
-      artifact_suffix:
-        type: string
-        default: '-no-record'
 
 permissions:
   contents: read
@@ -16,37 +12,136 @@ env:
   PYTHONHASHSEED: '0'
 
 jobs:
-  contract:
-    name: macOS API/header/binding contract
+  macos:
+    name: macOS editor and debug library
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 210
+    env:
+      RESULTS: ci-results/macos
+      GODOT_VERSION_STATUS: preeternal.1-rc.1
     steps:
-      - name: Checkout superproject
+      - &checkout
+        name: Checkout superproject
         uses: actions/checkout@v7
         with:
           submodules: false
 
-      - name: Checkout build submodules over HTTPS
+      - &submodules
+        name: Checkout build submodules over HTTPS
         shell: bash
         run: |
           set -euo pipefail
           git config --global url."https://github.com/".insteadOf git@github.com:
           git submodule sync -- godot godot-cpp
           git submodule update --init godot godot-cpp
+          git submodule status -- godot godot-cpp
 
-      - name: Setup Python and SCons
+      - &python
+        name: Setup Python and SCons
         uses: actions/setup-python@v7
         with:
           python-version: '3.14'
 
-      - name: Install SCons
+      - &scons
+        name: Install SCons
         shell: bash
-        run: python -m pip install --disable-pip-version-check "scons==${SCONS_VERSION}"
+        run: |
+          python -m pip install --disable-pip-version-check "scons==${SCONS_VERSION}"
+          scons --version
+
+      - name: Install AccessKit for the native engine
+        working-directory: godot
+        shell: bash
+        run: |
+          python3 misc/scripts/install_accesskit.py
+          test -d bin/build_deps/accesskit/include
+
+      - name: Download shared generated contract
+        uses: actions/download-artifact@v8
+        with:
+          name: libgodot-host
+          path: ci-input/host
+      - name: Verify and stage shared contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/artifact_manifest.py ci-input/host --verify --profile host
+          mkdir -p build/gdextension "$RESULTS"
+          cp ci-input/host/{extension_api.json,godotcpp_extension_api.json,gdextension_interface.h,gdextension_interface.json} build/gdextension/
+          cp build/gdextension/* "$RESULTS/"
+
+      - uses: actions/cache/restore@v6
+        id: cache
+        with:
+          path: .scons_cache
+          key: l1-v3-macos-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: l1-v3-macos-${{ runner.arch }}-
+
+      - name: Build the editor for lifecycle checks using the staged API
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./build_libgodot.sh --no-target --host-release --host-rebuild 2>&1 | tee "$RESULTS/editor.log"
+          cp build/godot "$RESULTS/godot-editor"
+
+      - name: Build macOS library
+        shell: bash
+        run: |
+          set -euo pipefail
+          (
+            cd godot
+            scons p=macos arch=arm64 target=template_debug library_type=shared_library \
+              disable_path_overrides=no dev_build=no debug_symbols=no vulkan=yes use_volk=yes metal=yes \
+              accesskit=yes angle=no "cache_path=$GITHUB_WORKSPACE/.scons_cache" \
+              redirect_build_objects=no
+          ) 2>&1 | tee "$RESULTS/build.log"
+          cp godot/bin/libgodot.macos.template_debug.arm64.dylib "$RESULTS/"
+
+      - name: Validate macOS library and inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          library="$RESULTS/libgodot.macos.template_debug.arm64.dylib"
+          test "$(lipo -archs "$library")" = arm64
+          nm -gU "$library" > "$RESULTS/symbols.txt"
+          xcodebuild -version > "$RESULTS/toolchain.txt"
+          python3 godot/tests/libgodot/check_library.py \
+            --platform macos --target template_debug --library-type shared_library \
+            --revision "$(git -C godot rev-parse HEAD)" --library "$library" \
+            --symbols "$RESULTS/symbols.txt" --manifest "$RESULTS/manifest.json"
+          flags='engine: platform=macos arch=arm64 target=template_debug library_type=shared_library disable_path_overrides=no dev_build=no debug_symbols=no vulkan=yes use_volk=yes metal=yes accesskit=yes angle=no'
+          python3 tools/artifact_manifest.py "$RESULTS" --profile macos --flags "$flags; macOS editor; shared Linux API"
+
+      - uses: actions/cache/save@v6
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: .scons_cache
+          key: l1-v3-macos-${{ runner.arch }}-${{ github.sha }}
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: libgodot-macos
+          path: ${{ env.RESULTS }}/
+          compression-level: 1
+          retention-days: 14
+          if-no-files-found: warn
+
+  contract:
+    needs: macos
+    name: macOS API/header/binding contract
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *submodules
+      - *python
+      - *scons
 
       - name: Download same-run macOS library, editor and contract
         uses: actions/download-artifact@v8
         with:
-          name: libgodot-macos${{ inputs.artifact_suffix }}
+          name: libgodot-macos
           path: ci-input/macos
 
       - name: Verify provenance and stage the generated contract
@@ -60,7 +155,7 @@ jobs:
             --library ci-input/macos/libgodot.macos.template_debug.arm64.dylib \
             --symbols ci-input/macos/symbols.txt --manifest ci-input/macos/manifest.json
           mkdir -p build/gdextension
-          cp ci-input/macos/*.json ci-input/macos/gdextension_interface.h build/gdextension/
+          cp ci-input/macos/{extension_api.json,godotcpp_extension_api.json,gdextension_interface.h,gdextension_interface.json} build/gdextension/
           chmod +x ci-input/macos/godot-editor
           python3 godot/tests/libgodot/check_api.py \
             build/gdextension/extension_api.json --output api-validation.json
@@ -150,7 +245,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: libgodot-contract${{ inputs.artifact_suffix }}
+          name: libgodot-contract
           path: |
             ci-results/contract/
             api-validation.json

@@ -130,12 +130,13 @@ target_include_directories(godot-cpp INTERFACE
 ## Continuous integration
 
 The [build workflow](.github/workflows/libgodot_builds.yml) runs on pushes to
-`libgodot_47` and `libgodot_48`, pull requests and manual dispatch. It builds
-a macOS editor to generate the API, then packages the mobile libraries. The
+`libgodot_47` and `libgodot_48`, pull requests and manual dispatch. On 4.8,
+Linux generates the shared API once. Android builds and packages on Linux
+even when macOS runners are unavailable. iOS packages separately on macOS. The
 [contract checks](.github/workflows/libgodot_contract.yml) cover public headers,
 generated bindings and engine lifecycle on macOS.
-Manual dispatch with `audio_variant=both` checks both audio variants and
-uploads [one set of release assets](doc/CI.md#manual-release-assets).
+Manual dispatch with `audio_variant=both` uploads [one set of release assets](doc/CI.md#manual-release-assets)
+after both mobile profiles and the macOS checks pass.
 The workflow has read-only repository permissions. Publication is manual.
 
 For a [local release set](doc/CI.md#local-release-packaging) run

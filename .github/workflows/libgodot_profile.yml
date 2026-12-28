@@ -36,82 +36,9 @@ env:
   GODOT_PUBLISH_VERSION: 4.8.0.preeternal.1-rc.1
 
 jobs:
-  host:
-    name: Generate shared API and macOS editor
-    runs-on: macos-26
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: false
-      - name: Checkout exact build submodules
-        shell: bash
-        run: |
-          set -euo pipefail
-          git config --global url."https://github.com/".insteadOf git@github.com:
-          git submodule sync -- godot godot-cpp
-          git submodule update --init godot godot-cpp
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.14'
-      - run: python -m pip install "scons==${SCONS_VERSION}"
-        shell: bash
-      - name: Preflight build scripts and engine configuration
-        shell: bash
-        run: |
-          set -euo pipefail
-          for script in build*.sh; do bash -n "$script"; done
-          ./build_prebuilt_release.sh --plan
-          python3 -B tools/test_mobile_profile.py -v
-          python3 -B tools/test_release_assets.py -v
-          python3 -B tools/test_package_android.py -v
-          python3 tools/engine_config.py
-          PYTHONDONTWRITEBYTECODE=1 python3 tools/test_ci_tools.py -v
-          PYTHONDONTWRITEBYTECODE=1 python3 tools/test_android_cpp_abi.py -v
-          python3 -B tools/test_ios_renderers.py -v
-          PYTHONDONTWRITEBYTECODE=1 python3 tools/test_no_record.py -v
-          mkdir -p ci-results/host
-          PYTHONDONTWRITEBYTECODE=1 python3 godot/tests/libgodot/check_drawables.py -v \
-            2>&1 | tee ci-results/host/drawables.log
-      - uses: actions/cache/restore@v6
-        id: cache
-        with:
-          path: .scons_cache
-          key: l1-v2-host-${{ runner.arch }}-${{ github.sha }}
-          restore-keys: l1-v2-host-${{ runner.arch }}-
-      - name: Install host dependency
-        working-directory: godot
-        shell: bash
-        run: |
-          python3 misc/scripts/install_accesskit.py
-          test -d bin/build_deps/accesskit/include
-      - name: Build once and generate contract
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p ci-results/host
-          ./build_libgodot.sh --no-target --host-release --update-api 2>&1 | tee ci-results/host/build.log
-          python3 godot/tests/libgodot/check_api.py build/gdextension/extension_api.json
-          cp build/godot ci-results/host/godot-editor
-          cp build/gdextension/*.json build/gdextension/gdextension_interface.h ci-results/host/
-          python3 tools/artifact_manifest.py ci-results/host --profile host --flags 'macOS editor; use_volk=yes angle=no accesskit=yes; API dump'
-      - uses: actions/cache/save@v6
-        if: always() && steps.cache.outputs.cache-hit != 'true'
-        with:
-          path: .scons_cache
-          key: l1-v2-host-${{ runner.arch }}-${{ github.sha }}
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: libgodot-host${{ env.ARTIFACT_SUFFIX }}
-          path: ci-results/host/
-          retention-days: 14
-          compression-level: 1
-
-  native:
-    needs: host
+  android-native:
     name: ${{ matrix.name }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -119,7 +46,6 @@ jobs:
         include:
           - id: android-arm64
             name: Android arm64 release library
-            runner: ubuntu-24.04
             platform: android
             arch: arm64
             abi: arm64-v8a
@@ -127,32 +53,16 @@ jobs:
             simulator: false
           - id: android-arm32
             name: Android arm32 release library
-            runner: ubuntu-24.04
             platform: android
             arch: arm32
             abi: armeabi-v7a
             machine: ARM
             simulator: false
-          - id: ios-device
-            name: iOS arm64 device release library
-            runner: macos-26
-            platform: ios
-            simulator: false
-          - id: ios-simulator
-            name: iOS arm64 simulator release library
-            runner: macos-26
-            platform: ios
-            simulator: true
-          - id: macos
-            name: macOS arm64 debug shared library
-            runner: macos-26
-            platform: macos
-            simulator: false
 
     env:
       RESULTS: ci-results/${{ matrix.id }}
 
-    steps:
+    steps: &native_steps
       - name: Checkout superproject
         uses: actions/checkout@v7
         with:
@@ -193,7 +103,6 @@ jobs:
           test -d bin/build_deps/accesskit/include
 
       - name: Select mobile artifact and cache keys
-        if: matrix.platform != 'macos'
         run: |
           if [[ "${{ matrix.id }}" == ios-device ]]; then export LIBGODOT_IOS_SIMULATOR=eagl; fi
           python3 tools/mobile_profile.py ci ${{ matrix.platform }} >> "$GITHUB_ENV"
@@ -210,7 +119,7 @@ jobs:
       - name: Download shared generated contract
         uses: actions/download-artifact@v8
         with:
-          name: libgodot-host-${{ env.LIBGODOT_AUDIO_VARIANT }}
+          name: libgodot-host
           path: ci-input/host
       - name: Verify and stage shared contract
         shell: bash
@@ -218,8 +127,8 @@ jobs:
           set -euo pipefail
           python3 tools/artifact_manifest.py ci-input/host --verify --profile host
           mkdir -p build/gdextension "$RESULTS"
-          cp ci-input/host/*.json ci-input/host/gdextension_interface.h build/gdextension/
-          cp ci-input/host/*.json ci-input/host/gdextension_interface.h "$RESULTS/"
+          cp ci-input/host/{extension_api.json,godotcpp_extension_api.json,gdextension_interface.h,gdextension_interface.json} build/gdextension/
+          cp build/gdextension/* "$RESULTS/"
           python3 tools/engine_config.py
 
       - name: Build one Android ABI
@@ -244,21 +153,6 @@ jobs:
           ./build_libgodot.sh --no-host --target ios "${simulator_args[@]}" \
             --release --host-release 2>&1 | tee "$RESULTS/build.log"
           cp "godot/bin/libgodot.ios.template_release.arm64${suffix}.a" "$RESULTS/"
-
-      - name: Build macOS library
-        if: matrix.platform == 'macos'
-        shell: bash
-        run: |
-          set -euo pipefail
-          (
-            cd godot
-            scons p=macos arch=arm64 target=template_debug library_type=shared_library \
-              disable_path_overrides=no dev_build=no debug_symbols=no vulkan=yes use_volk=yes metal=yes \
-              accesskit=yes angle=no "cache_path=$GITHUB_WORKSPACE/.scons_cache" \
-              redirect_build_objects=no
-          ) 2>&1 | tee "$RESULTS/build.log"
-          cp godot/bin/libgodot.macos.template_debug.arm64.dylib "$RESULTS/"
-          cp ci-input/host/godot-editor "$RESULTS/godot-editor"
 
       - name: Validate architecture, alignment and exports
         shell: bash
@@ -287,7 +181,7 @@ jobs:
             done
             cp godot/bin/android-template-release-native-symbols.zip "$RESULTS/"
             "$ndk_bin/clang++" --version > "$RESULTS/toolchain.txt"
-          elif [[ "${{ matrix.platform }}" == 'ios' ]]; then
+          else
             library="$(find "$RESULTS" -name 'libgodot.ios.*.a' -print -quit)"
             test -n "$library"
             test "$(lipo -archs "$library")" = arm64
@@ -308,19 +202,10 @@ jobs:
             nm -U "$library" > "$RESULTS/renderer-symbols.txt"
             python3 tools/check_ios_renderers.py --library "$library" --slice "$slice_name" \
               --symbols "$RESULTS/renderer-symbols.txt" --manifest "$RESULTS/renderer-manifest.json"
-          else
-            library="$RESULTS/libgodot.macos.template_debug.arm64.dylib"
-            test "$(lipo -archs "$library")" = arm64
-            nm -gU "$library" > "$RESULTS/symbols.txt"
-            xcodebuild -version > "$RESULTS/toolchain.txt"
-            python3 godot/tests/libgodot/check_library.py \
-              --platform macos --target template_debug --library-type shared_library \
-              --revision "$(git -C godot rev-parse HEAD)" --library "$library" \
-              --symbols "$RESULTS/symbols.txt" --manifest "$RESULTS/manifest.json"
           fi
 
       - name: Check no-record native binaries
-        if: env.LIBGODOT_AUDIO_VARIANT == 'no-record' && matrix.platform != 'macos'
+        if: env.LIBGODOT_AUDIO_VARIANT == 'no-record'
         shell: bash
         run: |
           set -euo pipefail
@@ -345,14 +230,9 @@ jobs:
               flags='engine: platform=ios arch=arm64 target=template_release library_type=static_library production=yes disable_path_overrides=no sdl=yes builtin_sdl=yes ios_simulator=${{ matrix.simulator }}'
               flags+=" $(python3 tools/mobile_profile.py flags ios ${{ matrix.simulator && '--simulator' || '' }})"
               ;;
-            macos)
-              flags='engine: platform=macos arch=arm64 target=template_debug library_type=shared_library disable_path_overrides=no dev_build=no debug_symbols=no vulkan=yes use_volk=yes metal=yes accesskit=yes angle=no'
-              ;;
           esac
-          if [[ '${{ matrix.platform }}' != macos ]]; then
-            flags+=' accesskit=yes'
-            if [[ "$LIBGODOT_AUDIO_VARIANT" == no-record ]]; then flags+=' audio_input=no'; else flags+=' audio_input=yes'; fi
-          fi
+          flags+=' accesskit=yes'
+          if [[ "$LIBGODOT_AUDIO_VARIANT" == no-record ]]; then flags+=' audio_input=no'; else flags+=' audio_input=yes'; fi
           python3 tools/artifact_manifest.py "$RESULTS" --profile '${{ matrix.id }}' --flags "$flags"
 
       - uses: actions/cache/save@v6
@@ -371,9 +251,31 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  ios-native:
+    name: ${{ matrix.name }}
+    runs-on: macos-26
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: ios-device
+            name: iOS arm64 device release library
+            platform: ios
+            simulator: false
+          - id: ios-simulator
+            name: iOS arm64 simulator release library
+            platform: ios
+            simulator: true
+
+    env:
+      RESULTS: ci-results/${{ matrix.id }}
+
+    steps: *native_steps
+
   android-package:
     name: Android AAR and C++ SDK
-    needs: native
+    needs: android-native
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -500,7 +402,7 @@ jobs:
 
   ios-package:
     name: iOS frameworks and godot-cpp XCFramework
-    needs: native
+    needs: ios-native
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -631,10 +533,3 @@ jobs:
           compression-level: 0
           retention-days: 14
           if-no-files-found: warn
-
-  contract:
-    name: API, public headers and godot-cpp contract
-    needs: native
-    uses: ./.github/workflows/libgodot_contract.yml
-    with:
-      artifact_suffix: ${{ inputs.audio_variant == 'with-recording' && '-with-recording' || '-no-record' }}
