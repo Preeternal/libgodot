@@ -8,6 +8,8 @@ These jobs do not use SwiftGodot or SwiftGodotKit.
 
 Mobile targets default to the [no-record audio variant](Audio-variants.md).
 Manual dispatch can select graphics, optimization and microphone support.
+Each [profile job](../.github/workflows/libgodot_profile.yml) uses Python 3.14
+with the standard Zstd module. The `both` selection runs the profile twice.
 Both audio variants retain playback.
 The host editor and macOS contract jobs keep their regular audio configuration.
 
@@ -174,11 +176,83 @@ an index. Completed sets are preserved. Use a separate checkout to build
 another set for the same commit. For a custom Maven base, keep the same
 `GODOT_PUBLISH_VERSION` for the build and index verification.
 
+## Manual release assets
+
+For a mobile candidate with both audio variants, Android GLES and Vulkan,
+iPhone Metal and GLES, and arm64 Simulator EAGL and ANGLE, run **LibGodot Builds**
+on the intended 4.8 commit with `android_graphics=standard`, `ios_graphics=standard`,
+`ios_simulator=angle`, `optimization=speed_trace` and `audio_variant=both`.
+Download `libgodot-release-assets` only after both profiles and their contract
+checks pass. The push defaults keep EAGL and playback-only audio. A partial rerun can mix attempts. Rerun all jobs in that case.
+
+For the local equivalent, use a clean Apple Silicon checkout with the pinned
+submodules, Xcode, SCons, Python 3.14+, JDK 17 and Android SDK with the NDK
+reported by `python3 tools/engine_config.py`. Set `ANDROID_HOME` to that SDK.
+For an EAGL-only control use a separate checkout, set
+`LIBGODOT_IOS_SIMULATOR=eagl` and omit the ANGLE download.
+
+```sh
+(cd godot && python3 misc/scripts/install_accesskit.py)
+python3 tools/ios_angle.py --download
+export LIBGODOT_IOS_SIMULATOR=angle
+export LIBGODOT_ANDROID_GRAPHICS=standard LIBGODOT_IOS_GRAPHICS=standard LIBGODOT_OPTIMIZE=speed_trace
+./build_prebuilt_release.sh --both --plan
+./build_prebuilt_release.sh --both
+sha=$(git rev-parse --short HEAD)
+python3 -B tools/release_assets.py "build/prebuilt/sets/$sha" "build/assets/$sha"
+(cd "build/assets/$sha" && shasum -a 256 -c SHA256SUMS)
+```
+
+For an existing verified set on the same clean revision, set the same profile
+and run only the last three commands. The destination must be new. Review
+[licensing by component](../LICENSE.md) and third-party coverage before
+redistribution. Use the commit in `mobile-release.json` for the tag.
+Upload the files individually to one release. Keep the names and checksums.
+
+| Files | Count | Contents |
+| --- | ---: | --- |
+| `libgodot-android-<audio>.zip` | 2 | Local Maven repository with one AAR for ARM64 and ARM32 |
+| `libgodot-sim-angle-<audio>.xcframework.zip` | 2 | iPhone and Simulator plus dSYMs. EAGL-only builds omit `-sim-angle` |
+| `godot-cpp-android.zip`, `libgodot-cpp.xcframework.zip` | 2 | Shared bindings from the playback-only build |
+| `libgodot-android-<audio>-native-symbols.zip` | 2 | Symbols for both ABIs matched to AAR Build IDs |
+| `provenance.zip` | 1 | Original manifests, API, audio audits and renderer evidence, grouped by input |
+| `mobile-release.json`, `SHA256SUMS`, `THIRD_PARTY_NOTICES.txt` | 3 | Flat file inventory, checksums and separate distribution notices |
+
+The script preserves input SDK ZIPs. CI combines per-ABI Android symbols
+after verifying the two builds. These checks do not run a mobile application.
+Keep the notices alongside the downloads. A consumer downloading individual
+SDKs needs the applicable notices as well.
+
+## Rebuilding 4.7.2.preeternal.2
+
+The [published manifest](https://github.com/Preeternal/libgodot/releases/download/4.7.2.preeternal.2/artifacts-manifest.json)
+records LibGodot `23f417c`, Godot `7e8d419ff9`, godot-cpp `ace561a285`,
+Xcode 26.6 (17F113) and SCons 4.11.0. The historical packaging script builds
+both platforms and needs the corresponding Android toolchain. Use a fresh
+checkout and the tool versions in that manifest.
+
+```sh
+git clone --branch 4.7.2.preeternal.2 https://github.com/Preeternal/libgodot.git libgodot-472
+cd libgodot-472
+git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init godot godot-cpp
+LIBGODOT_AUDIO_VARIANT=no-record ./build_prebuilt_release.sh
+python3 tools/artifact_manifest.py build/prebuilt/release/no-record --verify
+```
+
+At that tag the Xcode framework target has an empty Sources phase and links
+the engine archive with the Apple frameworks and C++ runtime. SDL is built
+into the engine. The C++ bindings are a separate archive. The current
+Simulator ANGLE helper is absent from that tag. This describes the tracked
+build inputs, without a guarantee of byte-identical rebuilds. The published
+`libgodot-no-record.xcframework.zip` SHA-256 is
+`e088cbbf952bc073ec79748239c6fb10284b587158794de9cb3a2d59587b9239`.
+
 ## Mobile release profiles
 
 The local release script and manual **LibGodot Builds** workflow use the
 same [profile definitions](../tools/mobile_profile.py). Pushes and pull
-requests build only the defaults. Each run builds one selected configuration.
+requests build only the defaults. Only manual dispatch accepts `audio_variant=both`.
+The local equivalent is `--both`.
 
 | Environment variable | Dispatch input | Default | Other values |
 | --- | --- | --- | --- |
@@ -186,7 +260,7 @@ requests build only the defaults. Each run builds one selected configuration.
 | `LIBGODOT_IOS_GRAPHICS` | `ios_graphics` | `standard` (Metal + GLES) | `gles`, `metal` |
 | `LIBGODOT_IOS_SIMULATOR` | `ios_simulator` | `eagl` (system GLES) | `angle` (EAGL and ANGLE on Metal) |
 | `LIBGODOT_OPTIMIZE` | `optimization` | `speed_trace` (-O2) | `size` (-Os) |
-| `LIBGODOT_AUDIO_VARIANT` | `audio_variant` | `no-record` | `with-recording` |
+| `LIBGODOT_AUDIO_VARIANT` | `audio_variant` | `no-record` | `with-recording`, `both` (dispatch only) |
 
 Graphics values other than `standard` select a single device driver. GLES-only
 devices set `rendering_device=no`. On the pinned Android engine, disabling

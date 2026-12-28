@@ -67,8 +67,8 @@ LIBGODOT_ANDROID_GRAPHICS=gles LIBGODOT_OPTIMIZE=size ./build_prebuilt_release.s
 
 ## Building from source
 
-The examples assume a macOS host with Python 3, SCons and Xcode. Android builds
-also require the Android SDK and NDK. See the [build workflow](.github/workflows/libgodot_builds.yml)
+The examples assume a macOS host with Python 3.14+, SCons and Xcode. Android builds
+also require the Android SDK and NDK. See the [profile workflow](.github/workflows/libgodot_profile.yml)
 for the toolchain setup.
 
 Generate the API once, then run the command for your target.
@@ -134,8 +134,9 @@ The [build workflow](.github/workflows/libgodot_builds.yml) runs on pushes to
 a macOS editor to generate the API, then packages the mobile libraries. The
 [contract checks](.github/workflows/libgodot_contract.yml) cover public headers,
 generated bindings and engine lifecycle on macOS.
-Each run builds one selected profile and audio variant. The workflow uploads
-Actions artifacts. Creating a tag does not assemble or publish a GitHub Release.
+Manual dispatch with `audio_variant=both` checks both audio variants and
+uploads [one set of release assets](doc/CI.md#manual-release-assets).
+The workflow has read-only repository permissions. Publication is manual.
 
 For a [local release set](doc/CI.md#local-release-packaging) run
 `./build_prebuilt_release.sh --both` in a clean pinned checkout. This builds both
@@ -152,6 +153,9 @@ Thanks to the Godot contributors for the engine and C++ bindings, and to
 and embedding design. Migeran credits [Faolan-Rad’s LibGodot proposal](https://github.com/godotengine/godot/pull/72883)
 as the basis for host registration through GDExtension and changes to the build system.
 
-This branch uses the licenses included with
-[Godot](https://github.com/Preeternal/godot/blob/591460f9aa63e7bfc699af49e323b309a6c8bc6a/LICENSE.txt)
-and [godot-cpp](https://github.com/Preeternal/godot-cpp/blob/ace561a285e8a2374e3d61457032d2e14afd5d03/LICENSE.md).
+## Licensing
+
+Preeternal's original code in [tools/](tools/) is [MIT-licensed](tools/LICENSE).
+See [LICENSE.md](LICENSE.md) for the scope, inherited packaging files, engine,
+bindings and third-party notices. See the [4.7.2 build notes](doc/CI.md#rebuilding-472preeternal2)
+for the earlier playback-only iOS release.
