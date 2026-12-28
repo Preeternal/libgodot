@@ -6,6 +6,15 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      mode:
+        description: Build only, create a draft, or publish after verification
+        type: choice
+        default: build
+        options: [build, draft, publish]
+      release_tag:
+        description: SDK tag (required for draft and publish, e.g. 4.8.0.preeternal.1-rc.1)
+        type: string
+        required: false
       android_graphics:
         description: Android drivers (standard includes GLES and Vulkan)
         type: choice
@@ -19,7 +28,7 @@ on:
       ios_simulator:
         description: arm64 iOS Simulator GLES providers (angle also keeps system EAGL)
         type: choice
-        default: eagl
+        default: angle
         options: [eagl, angle]
       optimization:
         description: Mobile engine optimization
@@ -29,7 +38,7 @@ on:
       audio_variant:
         description: Select both to also prepare a single set of release files
         type: choice
-        default: no-record
+        default: both
         options: [no-record, with-recording, both]
 
 permissions:
@@ -40,11 +49,13 @@ jobs:
     name: Generate shared API on Linux
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    outputs:
+      tag: ${{ steps.version.outputs.GODOT_PUBLISH_VERSION }}
+      status: ${{ steps.version.outputs.GODOT_VERSION_STATUS }}
     env:
       SCONS_VERSION: 4.10.1
       SCONS_CACHE: ${{ github.workspace }}/.scons_cache
       PYTHONHASHSEED: '0'
-      GODOT_VERSION_STATUS: preeternal.1-rc.1
       LIBGODOT_ANDROID_GRAPHICS: ${{ inputs.android_graphics || 'standard' }}
       LIBGODOT_IOS_GRAPHICS: ${{ inputs.ios_graphics || 'standard' }}
       LIBGODOT_IOS_SIMULATOR: ${{ inputs.ios_simulator || 'eagl' }}
@@ -53,6 +64,35 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Resolve SDK version and check release notes
+        id: version
+        env:
+          RELEASE_MODE: ${{ inputs.mode || 'build' }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          AUDIO_SELECTION: ${{ inputs.audio_variant || 'no-record' }}
+        run: python3 -B tools/release_version.py --ci
+
+      - name: Check release target before compiling
+        if: github.event_name == 'workflow_dispatch' && (inputs.mode == 'draft' || inputs.mode == 'publish')
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "refs/heads/$DEFAULT_BRANCH"
+          if ! git diff --quiet --no-renames --diff-filter=AMT FETCH_HEAD HEAD -- .github/workflows; then
+            echo "::error::Sync workflows with $DEFAULT_BRANCH before releasing with GITHUB_TOKEN."
+            exit 1
+          fi
+          existing=$(git ls-remote --refs origin "refs/tags/$GODOT_PUBLISH_VERSION")
+          if [[ -n "$existing" ]]; then
+            echo "::error::Tag already exists. Choose a new SDK version."
+            exit 1
+          fi
+
       - name: Checkout exact build submodules
         shell: bash
         run: |
@@ -60,9 +100,6 @@ jobs:
           git config --global url."https://github.com/".insteadOf git@github.com:
           git submodule sync -- godot godot-cpp
           git submodule update --init godot godot-cpp
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.14'
       - run: python -m pip install "scons==${SCONS_VERSION}"
         shell: bash
       - name: Preflight build scripts and engine configuration
@@ -99,6 +136,7 @@ jobs:
         run: |
           set -euo pipefail
           ./build_libgodot.sh --no-target --host-release --update-api 2>&1 | tee ci-results/host/build.log
+          python3 -B tools/release_version.py --check-api build/gdextension/extension_api.json
           python3 godot/tests/libgodot/check_api.py build/gdextension/extension_api.json
           python3 tools/artifact_manifest.py ci-results/host --profile host --flags 'linuxbsd x86_64 editor; accesskit=yes; headless API dump'
       - uses: actions/cache/save@v6
@@ -122,6 +160,8 @@ jobs:
         audio: ${{ fromJSON(inputs.audio_variant == 'both' && '["no-record","with-recording"]' || inputs.audio_variant == 'with-recording' && '["with-recording"]' || '["no-record"]') }}
     uses: ./.github/workflows/libgodot_profile.yml
     with:
+      sdk_tag: ${{ needs.api.outputs.tag }}
+      version_status: ${{ needs.api.outputs.status }}
       audio_variant: ${{ matrix.audio }}
       android_graphics: ${{ inputs.android_graphics || 'standard' }}
       ios_graphics: ${{ inputs.ios_graphics || 'standard' }}
@@ -131,13 +171,18 @@ jobs:
   contract:
     needs: api
     uses: ./.github/workflows/libgodot_contract.yml
+    with:
+      version_status: ${{ needs.api.outputs.status }}
 
   release-assets:
     if: success() && inputs.audio_variant == 'both'
-    needs: [profile, contract]
+    needs: [api, profile, contract]
+    outputs:
+      checksum: ${{ steps.bundle.outputs.checksum }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
+      GODOT_PUBLISH_VERSION: ${{ needs.api.outputs.tag }}
       LIBGODOT_ANDROID_GRAPHICS: ${{ inputs.android_graphics }}
       LIBGODOT_IOS_GRAPHICS: ${{ inputs.ios_graphics }}
       LIBGODOT_IOS_SIMULATOR: ${{ inputs.ios_simulator }}
@@ -157,10 +202,13 @@ jobs:
         with:
           pattern: 'libgodot-{android,ios-xcframeworks}-!(arm64-*|arm32-*)'
           path: build/packages
-      - name: Verify both variants and stage files for manual upload
+      - name: Verify both variants and stage release files
+        id: bundle
         run: |
           python3 -B tools/release_assets.py --ci build/packages build/assets
-          (cd build/assets && sha256sum -c SHA256SUMS)
+          cd build/assets
+          sha256sum -c SHA256SUMS
+          echo "checksum=$(sha256sum SHA256SUMS | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         with:
           name: libgodot-release-assets
@@ -168,3 +216,35 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+  github-release:
+    name: Create verified GitHub release
+    needs: [api, release-assets]
+    if: success() && github.event_name == 'workflow_dispatch' && (inputs.mode == 'draft' || inputs.mode == 'publish')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: libgodot-release-${{ needs.api.outputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: libgodot-release-assets
+          path: build/assets
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Verify download, attach assets to a new draft and optionally publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_MODE: ${{ inputs.mode }}
+          RELEASE_TAG: ${{ needs.api.outputs.tag }}
+          CHECKSUM_DIGEST: ${{ needs.release-assets.outputs.checksum }}
+        run: python3 -B tools/github_release.py

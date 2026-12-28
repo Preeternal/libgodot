@@ -25,7 +25,7 @@ SCRIPTS = ("build_libgodot.sh", "build_libgodot_xcframework.sh", "build_godotcpp
            "tools/prebuilt.init.gradle", "tools/prepare_godotcpp_api.py",
            "tools/check_android_cpp_abi.py", "tools/check_ios_renderers.py", "tools/check_no_record.py",
            "tools/artifact_manifest.py", "tools/engine_config.py", "tools/stage_public_headers.py",
-           "tools/release_set.py")
+           "tools/release_set.py", "tools/release_version.py")
 STAGES = ("host", "macos", "contract", "ios-device", "ios-simulator", "ios-packages", "ios-local",
           "android-arm64", "android-arm32", "android-package", "android-local", "android-ios-local")
 

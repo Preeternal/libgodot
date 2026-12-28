@@ -3,6 +3,12 @@ name: LibGodot profile
 on:
   workflow_call:
     inputs:
+      sdk_tag:
+        type: string
+        required: true
+      version_status:
+        type: string
+        required: true
       android_graphics:
         type: string
         required: true
@@ -32,8 +38,8 @@ env:
   LIBGODOT_OPTIMIZE: ${{ inputs.optimization || 'speed_trace' }}
   LIBGODOT_AUDIO_VARIANT: ${{ inputs.audio_variant || 'no-record' }}
   ARTIFACT_SUFFIX: ${{ inputs.audio_variant == 'with-recording' && '-with-recording' || '-no-record' }}
-  GODOT_VERSION_STATUS: preeternal.1-rc.1
-  GODOT_PUBLISH_VERSION: 4.8.0.preeternal.1-rc.1
+  GODOT_VERSION_STATUS: ${{ inputs.version_status }}
+  GODOT_PUBLISH_VERSION: ${{ inputs.sdk_tag }}
 
 jobs:
   android-native:

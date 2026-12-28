@@ -2,6 +2,10 @@ name: LibGodot Contract
 
 on:
   workflow_call:
+    inputs:
+      version_status:
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -18,7 +22,7 @@ jobs:
     timeout-minutes: 210
     env:
       RESULTS: ci-results/macos
-      GODOT_VERSION_STATUS: preeternal.1-rc.1
+      GODOT_VERSION_STATUS: ${{ inputs.version_status }}
     steps:
       - &checkout
         name: Checkout superproject

@@ -97,7 +97,9 @@ class MobileProfileTest(unittest.TestCase):
                          f"libgodot-{variant}.xcframework.zip"]
                 if variant == "no-record":
                     names.extend(["godot-cpp-android.zip", "libgodot-cpp.xcframework.zip"])
-                inputs[directory] = {"revisions": {}, "version": {}, "build_scripts_sha256": {}, "mobile_profiles": {},
+                inputs[directory] = {"revisions": {}, "build_scripts_sha256": {}, "mobile_profiles": {},
+                                     "version": {"version_major": 4, "version_minor": 8, "version_patch": 0,
+                                                 "version_status": "preeternal.1-rc.1"},
                                      "contract_sha256": {}, "files": {name: {} for name in names}}
             with mock.patch.object(release_set, "verify", side_effect=lambda directory, stage: inputs[directory]):
                 self.assertEqual(len(release_set.release_index(root, BASE)["archives"]), 8)

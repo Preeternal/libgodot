@@ -21,7 +21,9 @@ done
 
 export LIBGODOT_AUDIO_VARIANT="${LIBGODOT_AUDIO_VARIANT:-no-record}"
 export PYTHONHASHSEED=0
-export GODOT_VERSION_STATUS="preeternal.1-rc.1"
+GODOT_PUBLISH_VERSION=$(python3 -B tools/release_version.py)
+export GODOT_PUBLISH_VERSION
+export GODOT_VERSION_STATUS="${GODOT_PUBLISH_VERSION#*.*.*.}"
 root="$BUILD_DIR/prebuilt/release"
 if [[ "$both" == 1 ]]; then
     [[ "$platform" == all ]] || { echo '--both requires both platforms' >&2; exit 1; }
@@ -37,7 +39,6 @@ build_variant() (
     if [[ "$LIBGODOT_AUDIO_VARIANT" == no-record ]]; then flags+=" audio_input=no"; else flags+=" audio_input=yes"; fi
     if [[ "$platform" != ios ]]; then
         android_suffix=$(python3 tools/mobile_profile.py suffix android)
-        export GODOT_PUBLISH_VERSION="${GODOT_PUBLISH_VERSION:-4.8.0.$GODOT_VERSION_STATUS}"
         GODOT_PUBLISH_VERSION=$(python3 tools/mobile_profile.py maven android)
         echo "com.migeran.libgodot:godot:$GODOT_PUBLISH_VERSION"
         flags+="; Android arm64+arm32 shared_library debug_symbols=yes separate_debug_symbols=yes $(python3 tools/mobile_profile.py flags android)"
@@ -124,6 +125,7 @@ if [[ "$plan" == 0 ]]; then
     else
         python3 tools/artifact_manifest.py build/gdextension --profile host --verify
     fi
+    python3 -B tools/release_version.py --check-api build/gdextension/extension_api.json
     python3 godot/tests/libgodot/check_api.py build/gdextension/extension_api.json
     cmp libgodot_framework/libgodot/gdextension_interface.h build/gdextension/gdextension_interface.h
 fi

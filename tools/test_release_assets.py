@@ -43,7 +43,7 @@ class ReleaseAssetsTest(unittest.TestCase):
                 directory.mkdir()
                 (directory / "artifacts-manifest.json").write_text("{}")
                 self.packages[directory] = {
-                    "version": {},
+                    "version": {"version_major": 4, "version_minor": 8, "version_patch": 0, "version_status": "rc.1"},
                     "revisions": {},
                     "run": {},
                     "build_scripts_sha256": {},
@@ -75,6 +75,7 @@ class ReleaseAssetsTest(unittest.TestCase):
     def test_four_packages_produce_eight_archives_and_sidecars(self):
         self.collect()
         index = json.loads((self.dest / "mobile-release.json").read_text())
+        self.assertEqual(index["tag"], "4.8.0.rc.1")
         self.assertEqual(len(index["files"]), 10)
         self.assertEqual(len(list(self.dest.iterdir())), 12)
         self.assertEqual(index["variants"]["with-recording"]["maven_version"], "4.8.0.rc.1-with-recording")
@@ -93,6 +94,12 @@ class ReleaseAssetsTest(unittest.TestCase):
     def test_wrong_ci_commit_rejected(self):
         self.packages[self.root / "libgodot-android-no-record"]["run"] = {"GITHUB_SHA": "stale"}
         with self.assertRaisesRegex(ValueError, "Actions commit"):
+            self.collect()
+
+    def test_consistent_api_from_wrong_tag_rejected(self):
+        for manifest in self.packages.values():
+            manifest["version"]["version_status"] = "rc.2"
+        with self.assertRaisesRegex(ValueError, "Engine API version"):
             self.collect()
 
     def test_mixed_contract_rejected(self):

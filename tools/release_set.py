@@ -8,16 +8,18 @@ from pathlib import Path
 
 from artifact_manifest import digest, verify
 import mobile_profile
+from release_version import base_version, check_version
 
 
 def release_index(root, base):
-    index = {"schema": "libgodot-mobile-release/v1", "variants": {}, "archives": {}}
+    index = {"schema": "libgodot-mobile-release/v1", "tag": base, "variants": {}, "archives": {}}
     for variant in ("no-record", "with-recording"):
         os.environ["LIBGODOT_AUDIO_VARIANT"] = variant
         version = mobile_profile.maven_version(base)
         os.environ["GODOT_PUBLISH_VERSION"] = version
         directory = root / variant
         manifest = verify(directory, "android-ios-local")
+        check_version(manifest["version"], base)
         for key in ("revisions", "contract_sha256", "build_scripts_sha256", "version"):
             if index.setdefault(key, manifest[key]) != manifest[key]:
                 raise ValueError(f"Release inputs disagree on {key}")
@@ -42,7 +44,7 @@ def main():
     parser.add_argument("root", type=Path)
     parser.add_argument("--verify", action="store_true")
     args = parser.parse_args()
-    index = release_index(args.root, os.environ.get("GODOT_PUBLISH_VERSION", "4.8.0.preeternal.1-rc.1"))
+    index = release_index(args.root, base_version())
     path = args.root / "release.json"
     if args.verify:
         if json.loads(path.read_text()) != index:

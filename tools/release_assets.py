@@ -1,4 +1,4 @@
-"""Stage verified mobile SDKs for manual upload. Never publish or rewrite SDK ZIPs."""
+"""Stage verified mobile SDKs without publishing or rewriting SDK ZIPs."""
 
 import argparse
 import hashlib
@@ -15,6 +15,7 @@ from pathlib import Path
 
 import artifact_manifest as artifacts
 import mobile_profile
+from release_version import base_version, check_version
 from check_no_record import maven_aar
 from engine_config import ndk_version
 from release_set import release_index
@@ -106,7 +107,7 @@ def collect(root, dest, ci, base, ndk):
             raise ValueError("Local release index differs from verified artifacts")
     host = "darwin-x86_64" if sys.platform == "darwin" else "linux-x86_64"
     readelf = ndk / "toolchains/llvm/prebuilt" / host / "bin/llvm-readelf"
-    index = {"schema": "libgodot-release-assets/v1", "variants": {}}
+    index = {"schema": "libgodot-release-assets/v1", "tag": base, "variants": {}}
     (dest / "THIRD_PARTY_NOTICES.txt").write_text(notices(ndk))
     with zipfile.ZipFile(dest / "provenance.zip", "x", zipfile.ZIP_DEFLATED) as evidence:
         if local:
@@ -135,6 +136,7 @@ def collect(root, dest, ci, base, ndk):
                 for key in ("revisions", "version", "contract_sha256", "build_scripts_sha256"):
                     if index.setdefault(key, manifest[key]) != manifest[key]:
                         raise ValueError(f"Inconsistent {key} in {directory}")
+                check_version(manifest["version"], base)
                 profiles.update(manifest["mobile_profiles"])
                 if stage.startswith("android") and manifest["maven_version"] != version:
                     raise ValueError("Unexpected Maven coordinate")
@@ -191,9 +193,9 @@ def main():
     with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
         dest = Path(tmp) / "assets"
         dest.mkdir()
-        collect(args.root, dest, args.ci, os.environ.get("GODOT_PUBLISH_VERSION", "4.8.0.preeternal.1-rc.1"), ndk)
+        collect(args.root, dest, args.ci, base_version(), ndk)
         dest.rename(args.output)
-    print(f"Prepared assets for manual upload: {args.output}")
+    print(f"Prepared release assets: {args.output}")
 
 
 if __name__ == "__main__":

@@ -135,9 +135,11 @@ Linux generates the shared API once. Android builds and packages on Linux
 even when macOS runners are unavailable. iOS packages separately on macOS. The
 [contract checks](.github/workflows/libgodot_contract.yml) cover public headers,
 generated bindings and engine lifecycle on macOS.
-Manual dispatch with `audio_variant=both` uploads [one set of release assets](doc/CI.md#manual-release-assets)
-after both mobile profiles and the macOS checks pass.
-The workflow has read-only repository permissions. Publication is manual.
+Manual dispatch defaults to both audio profiles and Simulator ANGLE.
+Choose [a release mode](doc/CI.md#github-releases) to build only, prepare a
+draft with all 12 assets or publish after verification. Only the last two
+modes can write to GitHub. The selected tag sets the SDK version and selects
+the [release notes](releases/).
 
 For a [local release set](doc/CI.md#local-release-packaging) run
 `./build_prebuilt_release.sh --both` in a clean pinned checkout. This builds both

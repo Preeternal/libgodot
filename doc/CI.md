@@ -6,7 +6,7 @@ checks out the exact Godot and godot-cpp commits pinned by the SDK over HTTPS.
 Check the build manifest for the engine revision during a version transition.
 These jobs do not use SwiftGodot or SwiftGodotKit.
 
-Mobile targets default to the [no-record audio variant](Audio-variants.md).
+Push and pull request builds use the [no-record audio variant](Audio-variants.md).
 Manual dispatch can select graphics, optimization and microphone support.
 Each [profile job](../.github/workflows/libgodot_profile.yml) uses Python 3.14
 with the standard Zstd module. The `both` selection runs the profile twice.
@@ -100,7 +100,7 @@ checks alone do not establish runtime compatibility.
 | libgodot-macos | ARM64 template_debug shared library, editor, generated contract, manifest and tools |
 | libgodot-ios-xcframeworks | Engine and godot-cpp XCFramework archives, engine dSYMs, renderer metadata, native input provenance and logs |
 | libgodot-contract | API/binding compilation and public C ABI lifecycle/recreate diagnostics |
-| libgodot-release-assets | 12 files for manual release, available with `audio_variant=both` after all checks pass |
+| libgodot-release-assets | 12 release files, available with `audio_variant=both` after all checks pass |
 
 Only mobile native and package artifacts end in `-no-record` or `-with-recording`.
 Non-default platform profiles appear before that suffix. For example, with
@@ -166,8 +166,8 @@ the same AccessKit SDK as CI before building the host and mobile targets.
 python3 tools/artifact_manifest.py build/prebuilt/release/no-record --verify
 ```
 
-The default combined SDK goes to `build/prebuilt/release/no-record`. The
-workflows do not publish releases.
+The default combined SDK goes to `build/prebuilt/release/no-record`. Local
+scripts do not publish releases.
 
 To build a complete set from a single checkout, use the same setup and run
 
@@ -183,35 +183,71 @@ two shared C++ ZIPs are built once alongside the first variant (`no-record`).
 Use `release.json` to locate the eight archives and verify SHA-256 values,
 source revisions, API and both Maven versions. Only a complete pair produces
 an index. Completed sets are preserved. Use a separate checkout to build
-another set for the same commit. For a custom Maven base, keep the same
-`GODOT_PUBLISH_VERSION` for the build and index verification.
+another set for the same commit. To match a specific Actions tag, export
+`GODOT_PUBLISH_VERSION` with that tag before building. Keep it set through
+index verification and staging. It also determines the engine version.
 
-## Manual release assets
+## GitHub releases
 
-For a mobile candidate with both audio variants, Android GLES and Vulkan,
-iPhone Metal and GLES, and arm64 Simulator EAGL and ANGLE, run **LibGodot Builds**
-on the intended 4.8 commit with `android_graphics=standard`, `ios_graphics=standard`,
-`ios_simulator=angle`, `optimization=speed_trace` and `audio_variant=both`.
-Push builds use EAGL and playback-only audio. They skip release staging.
-If a runner fails, rerun all jobs to keep every input on the same attempt.
+Open **Actions → LibGodot Builds → Run workflow** and select the intended
+4.8 branch. Enter the new tag in `release_tag`. For the first candidate,
+use `4.8.0.preeternal.1-rc.1` with the form defaults of `standard` graphics on
+both platforms, `speed_trace`, `ios_simulator=angle` and `audio_variant=both`.
+The last two defaults apply only to manual runs. Push and pull request
+builds use EAGL and playback only and cannot publish.
 
-If the Actions form shows the older 4.7 inputs, select `libgodot_48`.
-With an authenticated [GitHub CLI](https://cli.github.com/manual/gh_workflow_run),
-you can also dispatch that branch directly from this repository.
+| Mode | Result after verification |
+| --- | --- |
+| `build` (default) | Downloadable Actions artifacts. Selecting `both` also prepares the full set. No GitHub release or tag. |
+| `draft` | New draft with notes and 12 attached files. Review, edit and publish it from Releases. |
+| `publish` | New draft followed by automatic publication after GitHub confirms all 12 file digests. |
+
+### Before a release
+
+1. Commit a nonempty UTF-8 Markdown file at `releases/<tag>.md` on the selected
+   branch. See the [first RC notes](../releases/4.8.0.preeternal.1-rc.1.md).
+   Include the applicable [licensing information](../LICENSE.md). Check that
+   the selected drivers, asset names and compatibility notes match the release.
+2. Choose an unused `4.8.0.preeternal.N-rc.M` for a prerelease or
+   `4.8.0.preeternal.N` for a stable release. Both numbers start at 1.
+   The tag supplies the Godot status and Maven base. The package checks verify
+   the generated API header, Maven coordinates and source commits. Only
+   `build` accepts an empty tag, using the [local default](../tools/release_version.py).
+3. For `draft` and `publish`, select both audio profiles. The first RC also
+   checks the form defaults against its documented package selection.
+   Merge workflow changes into the default branch before releasing.
+   [GitHub restricts release creation](https://docs.github.com/en/rest/releases/releases#create-a-release)
+   when the target commit changes workflows relative to the default branch.
+   The build jobs use read-only permissions. Only the final manual release
+   job requests `contents: write` with the built-in token.
+
+The workflow targets the exact run SHA even if the branch advances.
+It checks for an existing tag before compilation and checks for tags, drafts
+and published releases again before uploading. A failure before upload leaves
+no release. A partial upload or digest mismatch may leave a draft. Inspect it
+before retrying. Existing releases and tags are never overwritten. To finish
+a successful `draft`, publish it in the UI instead of starting another run.
+If a runner fails before staging, rerun all jobs to keep all inputs on the
+same attempt.
+
+With the [GitHub CLI](https://cli.github.com/manual/gh_workflow_run), the
+equivalent dispatch for a build without publication is
 
 ```sh
 gh workflow run libgodot_builds.yml --ref libgodot_48 \
+  -f mode=build -f release_tag=4.8.0.preeternal.1-rc.1 \
   -f android_graphics=standard -f ios_graphics=standard \
   -f ios_simulator=angle -f optimization=speed_trace -f audio_variant=both
 ```
 
-After both profiles and the shared macOS checks pass, download
+## Manual release assets
+
+For manual upload, choose `build` with `audio_variant=both`. Download
 `libgodot-release-assets` from Actions within 14 days. Extract the outer ZIP
-and run `shasum -a 256 -c SHA256SUMS` inside it. Check `revisions.libgodot`
-in `mobile-release.json` against the intended commit. Create the tag at that
-commit and attach all 12 files below individually to the GitHub prerelease.
-Leave the inner ZIPs intact so consumers can fetch them by name. The workflow
-has read-only repository access and creates neither a tag nor a GitHub Release.
+and run `shasum -a 256 -c SHA256SUMS` inside it. Check `tag` and
+`revisions.libgodot` in `mobile-release.json`. Create that tag at the recorded
+commit and attach the 12 files individually to the release. Leave the inner
+ZIPs intact so consumers can fetch them by name.
 
 For the local equivalent, use a clean Apple Silicon checkout with the pinned
 submodules, Xcode, SCons, Python 3.14+, JDK 17 and Android SDK with the NDK
@@ -279,10 +315,10 @@ build inputs, without a guarantee of byte-identical rebuilds. The published
 
 The local release script and manual **LibGodot Builds** workflow use the
 same [profile definitions](../tools/mobile_profile.py). Pushes and pull
-requests build only the defaults. Only manual dispatch accepts `audio_variant=both`.
-The local equivalent is `--both`.
+requests build the local defaults below. The manual form selects `angle` and
+`both` by default. Use `--both` for both audio variants locally.
 
-| Environment variable | Dispatch input | Default | Other values |
+| Environment variable | Dispatch input | Local default | Other values |
 | --- | --- | --- | --- |
 | `LIBGODOT_ANDROID_GRAPHICS` | `android_graphics` | `standard` (GLES + Vulkan) | `gles`, `vulkan` |
 | `LIBGODOT_IOS_GRAPHICS` | `ios_graphics` | `standard` (Metal + GLES) | `gles`, `metal` |

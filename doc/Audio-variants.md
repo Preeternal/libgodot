@@ -1,6 +1,8 @@
 # Mobile audio variants
 
-Mobile builds default to `no-record`: native audio playback remains enabled,
+Local builds, pushes and pull requests default to `no-record`. The manual
+[release form](CI.md#github-releases) selects both variants. With `no-record`,
+native audio playback remains enabled,
 while microphone capture and the iOS microphone permission calls are excluded
 at compile time. This differs from selecting the `Dummy` audio driver, which
 also disables playback at runtime.
