@@ -1,0 +1,262 @@
+name: LibGodot 4.8 Contract
+
+on:
+  workflow_call:
+    inputs:
+      version_status:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  SCONS_VERSION: 4.10.1
+  SCONS_CACHE: ${{ github.workspace }}/.scons_cache
+  PYTHONHASHSEED: '0'
+
+jobs:
+  macos:
+    name: macOS editor and debug library
+    runs-on: macos-26
+    timeout-minutes: 210
+    env:
+      RESULTS: ci-results/macos
+      GODOT_VERSION_STATUS: ${{ inputs.version_status }}
+    steps:
+      - &checkout
+        name: Checkout superproject
+        uses: actions/checkout@v7
+        with:
+          submodules: false
+
+      - &submodules
+        name: Checkout build submodules over HTTPS
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global url."https://github.com/".insteadOf git@github.com:
+          git submodule sync -- godot godot-cpp
+          git submodule update --init godot godot-cpp
+          git submodule status -- godot godot-cpp
+
+      - &python
+        name: Setup Python and SCons
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+
+      - &scons
+        name: Install SCons
+        shell: bash
+        run: |
+          python -m pip install --disable-pip-version-check "scons==${SCONS_VERSION}"
+          scons --version
+
+      - name: Install AccessKit for the native engine
+        working-directory: godot
+        shell: bash
+        run: |
+          python3 misc/scripts/install_accesskit.py
+          test -d bin/build_deps/accesskit/include
+
+      - name: Download shared generated contract
+        uses: actions/download-artifact@v8
+        with:
+          name: libgodot-host
+          path: ci-input/host
+      - name: Verify and stage shared contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/artifact_manifest.py ci-input/host --verify --profile host
+          mkdir -p build/gdextension "$RESULTS"
+          cp ci-input/host/{extension_api.json,godotcpp_extension_api.json,gdextension_interface.h,gdextension_interface.json} build/gdextension/
+          cp build/gdextension/* "$RESULTS/"
+
+      - uses: actions/cache/restore@v6
+        id: cache
+        with:
+          path: .scons_cache
+          key: l1-v3-macos-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: l1-v3-macos-${{ runner.arch }}-
+
+      - name: Build the editor for lifecycle checks using the staged API
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./build_libgodot.sh --no-target --host-release --host-rebuild 2>&1 | tee "$RESULTS/editor.log"
+          cp build/godot "$RESULTS/godot-editor"
+
+      - name: Build macOS library
+        shell: bash
+        run: |
+          set -euo pipefail
+          (
+            cd godot
+            scons p=macos arch=arm64 target=template_debug library_type=shared_library \
+              disable_path_overrides=no dev_build=no debug_symbols=no vulkan=yes use_volk=yes metal=yes \
+              accesskit=yes angle=no "cache_path=$GITHUB_WORKSPACE/.scons_cache" \
+              redirect_build_objects=no
+          ) 2>&1 | tee "$RESULTS/build.log"
+          cp godot/bin/libgodot.macos.template_debug.arm64.dylib "$RESULTS/"
+
+      - name: Validate macOS library and inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          library="$RESULTS/libgodot.macos.template_debug.arm64.dylib"
+          test "$(lipo -archs "$library")" = arm64
+          nm -gU "$library" > "$RESULTS/symbols.txt"
+          xcodebuild -version > "$RESULTS/toolchain.txt"
+          python3 godot/tests/libgodot/check_library.py \
+            --platform macos --target template_debug --library-type shared_library \
+            --revision "$(git -C godot rev-parse HEAD)" --library "$library" \
+            --symbols "$RESULTS/symbols.txt" --manifest "$RESULTS/manifest.json"
+          flags='engine: platform=macos arch=arm64 target=template_debug library_type=shared_library disable_path_overrides=no dev_build=no debug_symbols=no vulkan=yes use_volk=yes metal=yes accesskit=yes angle=no'
+          python3 tools/artifact_manifest.py "$RESULTS" --profile macos --flags "$flags; macOS editor; shared Linux API"
+
+      - uses: actions/cache/save@v6
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: .scons_cache
+          key: l1-v3-macos-${{ runner.arch }}-${{ github.sha }}
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: libgodot-macos
+          path: ${{ env.RESULTS }}/
+          compression-level: 1
+          retention-days: 14
+          if-no-files-found: warn
+
+  contract:
+    needs: macos
+    name: macOS API/header/binding contract
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *submodules
+      - *python
+      - *scons
+
+      - name: Download same-run macOS library, editor and contract
+        uses: actions/download-artifact@v8
+        with:
+          name: libgodot-macos
+          path: ci-input/macos
+
+      - name: Verify provenance and stage the generated contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/artifact_manifest.py ci-input/macos --verify --profile macos
+          python3 tools/check_native_library.py --verify \
+            --platform macos --target template_debug --library-type shared_library \
+            --revision "$(git -C godot rev-parse HEAD)" \
+            --library ci-input/macos/libgodot.macos.template_debug.arm64.dylib \
+            --symbols ci-input/macos/symbols.txt --manifest ci-input/macos/manifest.json
+          mkdir -p build/gdextension
+          cp ci-input/macos/{extension_api.json,godotcpp_extension_api.json,gdextension_interface.h,gdextension_interface.json} build/gdextension/
+          chmod +x ci-input/macos/godot-editor
+          python3 godot/tests/libgodot/check_api.py \
+            build/gdextension/extension_api.json --output api-validation.json
+          cmp libgodot_framework/libgodot/gdextension_interface.h build/gdextension/gdextension_interface.h
+          python3 tools/stage_public_headers.py build/public-headers
+          PYTHONDONTWRITEBYTECODE=1 python3 tools/test_ci_tools.py -v
+          PYTHONDONTWRITEBYTECODE=1 python3 tools/test_android_cpp_abi.py -v
+          PYTHONDONTWRITEBYTECODE=1 python3 tools/test_ios_renderers.py -v
+
+      - name: Compile public C ABI header
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s\n' '#include <libgodot/libgodot.h>' \
+            'GDExtensionObjectPtr (*create)(int, char **, GDExtensionInitializationFunction) = libgodot_create_godot_instance;' \
+            'GDExtensionObjectPtr (*create_logged)(int, char **, GDExtensionInitializationFunction, void (*)(void *, const char *, bool), void *) = libgodot_create_godot_instance_with_logger;' \
+            'void (*destroy)(GDExtensionObjectPtr) = libgodot_destroy_godot_instance;' | \
+            clang -arch arm64 -std=c11 -Wall -Wextra -Werror \
+            -Ilibgodot_framework -x c -fsyntax-only -
+
+      - name: Restore binding object cache
+        uses: actions/cache/restore@v6
+        id: cache
+        with:
+          path: .scons_cache
+          key: l1-v2-contract-cpp-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: l1-v2-contract-cpp-${{ runner.arch }}-
+
+      - name: Generate and compile godot-cpp bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          scons -C godot-cpp \
+            gdextension_dir="$GITHUB_WORKSPACE/build/gdextension" \
+            custom_api_file="$GITHUB_WORKSPACE/build/gdextension/godotcpp_extension_api.json" \
+            platform=macos arch=arm64 target=template_debug generate_bindings=yes -j"$(sysctl -n hw.logicalcpu)" \
+            2>&1 | tee godot-cpp.log
+          clang++ -arch arm64 -std=c++17 -Wall -Wextra -Werror -fsyntax-only \
+            -Ilibgodot_framework -Ilibgodot_framework/libgodot \
+            -isystem godot-cpp/include -isystem godot-cpp/gen/include \
+            -isystem build/gdextension \
+            samples/cpp_sample/src/main.cpp
+
+      - name: Compile and run C ABI failure cleanup and recreate smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          ci-input/macos/godot-editor --headless --editor \
+            --path godot/tests/libgodot/project --import 2>&1 | tee fixture-import.log
+          mkdir -p build/lifecycle-headers/core/extension
+          cp build/public-headers/libgodot.h build/lifecycle-headers/core/extension/
+          cp build/public-headers/gdextension_interface.h build/lifecycle-headers/core/extension/
+          clang++ -arch arm64 -std=c++17 -Wall -Wextra -Werror \
+            -Ibuild/lifecycle-headers godot/tests/libgodot/lifecycle_host.cc -o build/lifecycle_host
+          for scenario in reject unstarted stop destroy recreate recover; do
+            build/lifecycle_host \
+              "$GITHUB_WORKSPACE/ci-input/macos/libgodot.macos.template_debug.arm64.dylib" \
+              "$GITHUB_WORKSPACE/godot/tests/libgodot/project" "$scenario" 2>&1 | tee -a lifecycle.log
+            grep -Fxq "LIBGODOT_LIFECYCLE_OK $scenario" lifecycle.log
+          done
+          ci-input/macos/godot-editor --headless \
+            --path godot/tests/libgodot/project --quit-after 1 2>&1 | tee dns-shutdown.log
+
+      - name: Verify generated contract identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s build/gdextension/gdextension_interface.h
+          test -s godot-cpp/bin/libgodot-cpp.macos.template_debug.arm64.a
+          shasum -a 256 build/gdextension/*.json build/gdextension/*.h \
+            godot-cpp/bin/libgodot-cpp.macos.template_debug.arm64.a | tee contract-sha256.txt
+          git diff --check
+          mkdir -p ci-results/contract
+          cp api-validation.json godot-cpp.log contract-sha256.txt fixture-import.log \
+            lifecycle.log dns-shutdown.log ci-results/contract/
+          python3 tools/artifact_manifest.py ci-results/contract --profile contract \
+            --flags 'macOS arm64 template_debug bindings; generated public C ABI lifecycle_host; same-run library; -Wall -Wextra -Werror; third-party headers -isystem'
+
+      - name: Save binding object cache
+        uses: actions/cache/save@v6
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: .scons_cache
+          key: l1-v2-contract-cpp-${{ runner.arch }}-${{ github.sha }}
+
+      - name: Upload contract diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: libgodot-contract
+          path: |
+            ci-results/contract/
+            api-validation.json
+            godot-cpp.log
+            contract-sha256.txt
+            fixture-import.log
+            lifecycle.log
+            dns-shutdown.log
+          retention-days: 14
+          if-no-files-found: warn

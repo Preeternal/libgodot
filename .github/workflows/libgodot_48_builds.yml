@@ -1,0 +1,260 @@
+name: LibGodot 4.8 Builds
+
+on:
+  push:
+    branches: [libgodot_48]
+  pull_request:
+    branches: [libgodot_48, master]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Select libgodot_48 under Use workflow from, then choose the release mode
+        type: choice
+        default: build
+        options: [build, draft, publish]
+      release_tag:
+        description: SDK tag (required for draft and publish, e.g. 4.8.0.preeternal.1-rc.1)
+        type: string
+        required: false
+      android_graphics:
+        description: Android drivers (standard includes GLES and Vulkan)
+        type: choice
+        default: standard
+        options: [standard, gles, vulkan]
+      ios_graphics:
+        description: iPhone drivers (standard includes Metal and GLES, Simulator always uses GLES)
+        type: choice
+        default: standard
+        options: [standard, gles, metal]
+      ios_simulator:
+        description: arm64 iOS Simulator GLES providers (angle also keeps system EAGL)
+        type: choice
+        default: angle
+        options: [eagl, angle]
+      optimization:
+        description: Mobile engine optimization
+        type: choice
+        default: speed_trace
+        options: [speed_trace, size]
+      audio_variant:
+        description: Select both to also prepare a single set of release files
+        type: choice
+        default: both
+        options: [no-record, with-recording, both]
+
+permissions:
+  contents: read
+
+jobs:
+  api:
+    # A copy on master registers this workflow while the stable SDK is still 4.7.
+    if: github.event_name != 'pull_request' || github.base_ref == 'libgodot_48' || github.head_ref == 'libgodot_48'
+    name: Generate shared API on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    outputs:
+      tag: ${{ steps.version.outputs.GODOT_PUBLISH_VERSION }}
+      status: ${{ steps.version.outputs.GODOT_VERSION_STATUS }}
+    env:
+      SCONS_VERSION: 4.10.1
+      SCONS_CACHE: ${{ github.workspace }}/.scons_cache
+      PYTHONHASHSEED: '0'
+      LIBGODOT_ANDROID_GRAPHICS: ${{ inputs.android_graphics || 'standard' }}
+      LIBGODOT_IOS_GRAPHICS: ${{ inputs.ios_graphics || 'standard' }}
+      LIBGODOT_IOS_SIMULATOR: ${{ inputs.ios_simulator || 'eagl' }}
+      LIBGODOT_OPTIMIZE: ${{ inputs.optimization || 'speed_trace' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: false
+      - name: Check the selected SDK branch
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          if [[ ! -f tools/release_version.py ]]; then
+            echo "::error::Select libgodot_48 under Use workflow from. This branch lacks the 4.8 build tools."
+            exit 1
+          fi
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Resolve SDK version and check release notes
+        id: version
+        env:
+          RELEASE_MODE: ${{ inputs.mode || 'build' }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          AUDIO_SELECTION: ${{ inputs.audio_variant || 'no-record' }}
+        run: python3 -B tools/release_version.py --ci
+
+      - name: Check release target before compiling
+        if: github.event_name == 'workflow_dispatch' && (inputs.mode == 'draft' || inputs.mode == 'publish')
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "refs/heads/$DEFAULT_BRANCH"
+          if ! git diff --quiet --no-renames --diff-filter=AMT FETCH_HEAD HEAD -- .github/workflows; then
+            echo "::error::Sync workflows with $DEFAULT_BRANCH before releasing with GITHUB_TOKEN."
+            exit 1
+          fi
+          existing=$(git ls-remote --refs origin "refs/tags/$GODOT_PUBLISH_VERSION")
+          if [[ -n "$existing" ]]; then
+            echo "::error::Tag already exists. Choose a new SDK version."
+            exit 1
+          fi
+
+      - name: Checkout exact build submodules
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global url."https://github.com/".insteadOf git@github.com:
+          git submodule sync -- godot godot-cpp
+          git submodule update --init godot godot-cpp
+      - run: python -m pip install "scons==${SCONS_VERSION}"
+        shell: bash
+      - name: Preflight build scripts and engine configuration
+        env:
+          AUDIO_SELECTION: ${{ inputs.audio_variant || 'no-record' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in build*.sh; do bash -n "$script"; done
+          if [[ $AUDIO_SELECTION == both ]]; then
+            ./build_prebuilt_release.sh --both --plan
+          else
+            LIBGODOT_AUDIO_VARIANT="$AUDIO_SELECTION" ./build_prebuilt_release.sh --plan
+          fi
+          python3 tools/engine_config.py
+          python3 -B -m unittest discover -s tools -p 'test_*.py' -v
+          mkdir -p ci-results/host
+          PYTHONDONTWRITEBYTECODE=1 python3 godot/tests/libgodot/check_drawables.py -v \
+            2>&1 | tee ci-results/host/drawables.log
+      - uses: actions/cache/restore@v6
+        id: cache
+        with:
+          path: .scons_cache
+          key: l1-v3-linux-api-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: l1-v3-linux-api-${{ runner.arch }}-
+      - name: Install host dependency
+        working-directory: godot
+        shell: bash
+        run: |
+          python3 misc/scripts/install_accesskit.py
+          test -d bin/build_deps/accesskit/include
+      - name: Build once and generate contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./build_libgodot.sh --no-target --host-release --update-api 2>&1 | tee ci-results/host/build.log
+          python3 -B tools/release_version.py --check-api build/gdextension/extension_api.json
+          python3 godot/tests/libgodot/check_api.py build/gdextension/extension_api.json
+          python3 tools/artifact_manifest.py ci-results/host --profile host --flags 'linuxbsd x86_64 editor; accesskit=yes; headless API dump'
+      - uses: actions/cache/save@v6
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: .scons_cache
+          key: l1-v3-linux-api-${{ runner.arch }}-${{ github.sha }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: libgodot-host
+          path: ci-results/host/
+          retention-days: 14
+          compression-level: 1
+
+  profile:
+    needs: api
+    strategy:
+      fail-fast: false
+      matrix:
+        audio: ${{ fromJSON(inputs.audio_variant == 'both' && '["no-record","with-recording"]' || inputs.audio_variant == 'with-recording' && '["with-recording"]' || '["no-record"]') }}
+    uses: ./.github/workflows/libgodot_48_profile.yml
+    with:
+      sdk_tag: ${{ needs.api.outputs.tag }}
+      version_status: ${{ needs.api.outputs.status }}
+      audio_variant: ${{ matrix.audio }}
+      android_graphics: ${{ inputs.android_graphics || 'standard' }}
+      ios_graphics: ${{ inputs.ios_graphics || 'standard' }}
+      ios_simulator: ${{ inputs.ios_simulator || 'eagl' }}
+      optimization: ${{ inputs.optimization || 'speed_trace' }}
+
+  contract:
+    needs: api
+    uses: ./.github/workflows/libgodot_48_contract.yml
+    with:
+      version_status: ${{ needs.api.outputs.status }}
+
+  release-assets:
+    if: success() && inputs.audio_variant == 'both'
+    needs: [api, profile, contract]
+    outputs:
+      checksum: ${{ steps.bundle.outputs.checksum }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GODOT_PUBLISH_VERSION: ${{ needs.api.outputs.tag }}
+      LIBGODOT_ANDROID_GRAPHICS: ${{ inputs.android_graphics }}
+      LIBGODOT_IOS_GRAPHICS: ${{ inputs.ios_graphics }}
+      LIBGODOT_IOS_SIMULATOR: ${{ inputs.ios_simulator }}
+      LIBGODOT_OPTIMIZE: ${{ inputs.optimization }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check out the pinned engine and bindings
+        run: |
+          git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init godot godot-cpp
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Install the matching NDK for Build ID checks and notices
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "ndk;$(python3 tools/engine_config.py)"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: 'libgodot-{android,ios-xcframeworks}-!(arm64-*|arm32-*)'
+          path: build/packages
+      - name: Verify both variants and stage release files
+        id: bundle
+        run: |
+          python3 -B tools/release_assets.py --ci build/packages build/assets
+          cd build/assets
+          sha256sum -c SHA256SUMS
+          echo "checksum=$(sha256sum SHA256SUMS | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: libgodot-release-assets
+          path: build/assets/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  github-release:
+    name: Create verified GitHub release
+    needs: [api, release-assets]
+    if: success() && github.event_name == 'workflow_dispatch' && (inputs.mode == 'draft' || inputs.mode == 'publish')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: libgodot-release-${{ needs.api.outputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: libgodot-release-assets
+          path: build/assets
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Verify download, attach assets to a new draft and optionally publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_MODE: ${{ inputs.mode }}
+          RELEASE_TAG: ${{ needs.api.outputs.tag }}
+          CHECKSUM_DIGEST: ${{ needs.release-assets.outputs.checksum }}
+        run: python3 -B tools/github_release.py
