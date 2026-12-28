@@ -57,7 +57,8 @@ fi
 
 python3 "$BASE_DIR/tools/prepare_godotcpp_api.py" \
     "$BUILD_GDEXTENSION_DIR/extension_api.json" "$CUSTOM_API_FILE"
-export SCONSFLAGS="${SCONSFLAGS:-} gdextension_dir=$BUILD_GDEXTENSION_DIR"
+# Match the engine and framework deployment target. This godot-cpp pin defaults to iOS 12.
+export SCONSFLAGS="${SCONSFLAGS:-} gdextension_dir=$BUILD_GDEXTENSION_DIR ios_min_version=15.0"
 
 cd $GODOT_CPP_DIR
 

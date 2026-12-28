@@ -174,8 +174,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install macOS AccessKit dependency
-        if: matrix.platform == 'macos'
+      - name: Install AccessKit for the native engine
         working-directory: godot
         shell: bash
         run: |
@@ -332,6 +331,7 @@ jobs:
               ;;
           esac
           if [[ '${{ matrix.platform }}' != macos ]]; then
+            flags+=' accesskit=yes'
             if [[ "$LIBGODOT_AUDIO_VARIANT" == no-record ]]; then flags+=' audio_input=no'; else flags+=' audio_input=yes'; fi
           fi
           python3 tools/artifact_manifest.py "$RESULTS" --profile '${{ matrix.id }}' --flags "$flags"
@@ -501,6 +501,10 @@ jobs:
         shell: bash
         run: python -m pip install --disable-pip-version-check "scons==${SCONS_VERSION}"
 
+      - name: Install AccessKit for iOS framework linking
+        working-directory: godot
+        run: python3 misc/scripts/install_accesskit.py
+
       - name: Restore iOS binding cache
         uses: actions/cache/restore@v6
         id: cache
@@ -580,7 +584,7 @@ jobs:
           cp ci-input/device/artifacts-manifest.json ci-results/ios-packages/device-provenance.json
           cp ci-input/simulator/artifacts-manifest.json ci-results/ios-packages/simulator-provenance.json
           python3 tools/artifact_manifest.py ci-results/ios-packages --profile ios-packages \
-            --flags 'build_libgodot_xcframework.sh --target template_release; build_godotcpp_xcframework.sh --target template_release; device Metal/Mobile, simulator OpenGL/Compatibility; unsigned arm64 device and arm64 simulator engine; universal simulator godot-cpp'
+            --flags 'build_libgodot_xcframework.sh --target template_release; build_godotcpp_xcframework.sh --target template_release; device Metal/Mobile, simulator OpenGL/Compatibility; unsigned arm64 device and arm64 simulator engine; universal simulator godot-cpp ios_min_version=15.0'
 
       - name: Save iOS binding cache
         uses: actions/cache/save@v6

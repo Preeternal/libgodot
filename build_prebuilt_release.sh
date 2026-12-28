@@ -84,5 +84,5 @@ if [[ "$LIBGODOT_AUDIO_VARIANT" == no-record ]]; then
         --manifest "$PREBUILT_TARGET_DIR/android-no-record-audit.json"
 fi
 python3 tools/artifact_manifest.py "$PREBUILT_TARGET_DIR" --profile android-ios-local \
-    --flags "host/API update; mobile template_release production=yes disable_path_overrides=no optimize=speed_trace opengl3=yes audio_input=$audio_input; Android arm64+arm32 shared_library vulkan=yes swappy=no debug_symbols=yes separate_debug_symbols=yes lto=none; iOS static_library vulkan=no metal=device-only sdl=yes builtin_sdl=yes lto=full; godot-cpp template_release"
+    --flags "host/API update; mobile template_release production=yes disable_path_overrides=no optimize=speed_trace opengl3=yes audio_input=$audio_input; Android arm64+arm32 shared_library vulkan=yes swappy=no debug_symbols=yes separate_debug_symbols=yes lto=none; iOS static_library vulkan=no metal=device-only sdl=yes builtin_sdl=yes lto=full; godot-cpp template_release (iOS ios_min_version=15.0)"
 python3 tools/artifact_manifest.py "$PREBUILT_TARGET_DIR" --verify

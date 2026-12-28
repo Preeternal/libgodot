@@ -47,7 +47,8 @@ class ArtifactsTest(unittest.TestCase):
                 "sysctl": "echo 2\n",
                 "git": "echo " + "a" * 40 + "\n",
                 "nm": 'if [ "$1" = -g ]; then cat "$SDL_TEST_SYMBOLS"; else grep -v " U " "$SDL_TEST_SYMBOLS"; fi\n',
-                "xcodebuild": 'touch "$SDL_TEST_LINK_MARKER"\nexit 77\n',
+                "lipo": 'echo arm64\n',
+                "xcodebuild": 'echo "$@" > "$SDL_TEST_LINK_MARKER"\nexit 77\n',
                 # macOS uses sed -i ''; header rewriting is unrelated to this gate.
                 "sed": "exit 0\n",
             }
@@ -66,15 +67,19 @@ class ArtifactsTest(unittest.TestCase):
             metal = "0000 T __ZN26RenderingDeviceDriverMetal10initializeEv\n"
             metal += "0000 T __ZN27RenderingContextDriverMetal10initializeEv\n"
             sdl = ("SDL_IsTablet", "SDL_IsTV", "SDL_IsIPad", "SDL_IsAppleTV")
+
+            def package(option):
+                return subprocess.run(["/bin/bash", str(root / "build_libgodot_xcframework.sh"),
+                                       "--target", "template_release", option],
+                                      env=env, capture_output=True, text=True)
+
             for missing, have_metal in ((("SDL_IsIPad", "SDL_IsAppleTV"), True),
                                         (("SDL_IsAppleTV",), True), ((), False), ((), True)):
                 with self.subTest(missing=missing, have_metal=have_metal):
                     marker.unlink(missing_ok=True)
                     symbols.write_text(exports + (metal if have_metal else "") + "".join(
                         f"{' U' if name in missing else '0000 T'} _{name}\n" for name in sdl))
-                    result = subprocess.run(["/bin/bash", str(root / "build_libgodot_xcframework.sh"),
-                                             "--target", "template_release", "--no-sim"],
-                                            env=env, capture_output=True, text=True)
+                    result = package("--no-sim")
                     if missing or not have_metal:
                         self.assertNotEqual(result.returncode, 0)
                         self.assertIn("Missing defined iOS SDL symbols" if missing else
@@ -83,6 +88,28 @@ class ArtifactsTest(unittest.TestCase):
                     else:
                         self.assertEqual(result.returncode, 77, result.stdout + result.stderr)
                         self.assertTrue(marker.exists(), "Valid fixture did not reach the link step")
+                        self.assertNotIn("libaccesskit.a", marker.read_text())
+
+            simulator = archive.with_suffix(".simulator.a")
+            simulator.write_bytes(archive.read_bytes())
+            gl = "0000 T __ZN14GLManagerApple10initializeEv\n0000 T __ZN15RasterizerGLES310initializeEv\n"
+            providers = "".join(f"0000 T _{name}\n" for name in sdl)
+            symbols.write_text(exports + metal + gl + providers + " U _accesskit_tree_update_set_tree_info\n")
+            for option, identifier in (("--no-sim", "ios-arm64"), ("--no-target", "ios-arm64-simulator")):
+                with self.subTest(accesskit=identifier):
+                    marker.unlink(missing_ok=True)
+                    result = package(option)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Missing AccessKit", result.stderr)
+                    self.assertFalse(marker.exists())
+                    library = (archive.parent / "build_deps/accesskit/lib/ios/AccessKit.xcframework"
+                               / identifier / "libaccesskit.a")
+                    library.parent.mkdir(parents=True)
+                    library.write_bytes(b"fixture")
+                    result = package(option)
+                    self.assertEqual(result.returncode, 77, result.stdout + result.stderr)
+                    self.assertIn('OTHER_LDFLAGS=$(inherited) "', marker.read_text())
+                    self.assertIn(f'/{identifier}/libaccesskit.a"', marker.read_text())
 
     def test_elf_alignment_uses_abi_specific_minimum(self):
         for arch, alignment, expected in (("arm32", 4096, 0), ("arm32", 16384, 0),

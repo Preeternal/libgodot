@@ -82,6 +82,8 @@ fi
 # before starting any framework build, including for locally supplied archives.
 validation_dir="$(mktemp -d)"
 trap 'rm -rf "$validation_dir"' EXIT
+device_ldflags='$(inherited)'
+simulator_ldflags='$(inherited)'
 validate_ios_archive() {
     local archive="$1"
     local slice_name="$2"
@@ -96,6 +98,18 @@ validate_ios_archive() {
         --require-ios-sdl --revision "$(git -C "$GODOT_DIR" rev-parse HEAD)" \
         --library "$archive" --symbols "$validation_dir/symbols.txt" \
         --manifest "$validation_dir/manifest.json"
+    # Godot enables AccessKit when installed, but its static archive leaves
+    # these C symbols for the host to resolve with the matching platform slice.
+    if grep -Eq '[[:space:]]U[[:space:]]+_accesskit_' "$validation_dir/symbols.txt"; then
+        local identifier=ios-arm64
+        if [[ "$slice_name" == simulator ]]; then identifier+=-simulator; fi
+        local library="$GODOT_DIR/bin/build_deps/accesskit/lib/ios/AccessKit.xcframework/$identifier/libaccesskit.a"
+        if [[ ! -s "$library" ]]; then
+            echo "Missing AccessKit for $slice_name. Run python3 misc/scripts/install_accesskit.py in godot." >&2
+            exit 1
+        fi
+        printf -v "${slice_name}_ldflags" '$(inherited) "%s"' "$library"
+    fi
     nm -U "$archive" > "$validation_dir/renderer-symbols.txt"
     python3 "$BASE_DIR/tools/check_ios_renderers.py" \
         --library "$archive" --symbols "$validation_dir/renderer-symbols.txt" --slice "$slice_name" \
@@ -130,7 +144,7 @@ rm -rf $BUILD_DIR/libgodot.framework*
 rm -rf $BUILD_DIR/ios_${target}
 cd $LIBGODOT_FRAMEWORK_DIR
 xcodebuild -scheme libgodot -configuration $config -destination 'generic/platform=iOS' \
-    CODE_SIGNING_ALLOWED=NO ARCHS=arm64 clean build
+    CODE_SIGNING_ALLOWED=NO ARCHS=arm64 "OTHER_LDFLAGS=$device_ldflags" clean build
 
 cd $BASE_DIR
 mkdir -p $BUILD_DIR/ios_${target}
@@ -159,7 +173,7 @@ then
         cd $LIBGODOT_FRAMEWORK_DIR
         simulator_archs="$(lipo -archs "$LIBGODOT_FRAMEWORK_DIR/libgodot/libgodot.a")"
         xcodebuild -scheme libgodot -configuration $config -destination 'generic/platform=iOS Simulator' \
-            CODE_SIGNING_ALLOWED=NO "ARCHS=$simulator_archs" clean build
+            CODE_SIGNING_ALLOWED=NO "ARCHS=$simulator_archs" "OTHER_LDFLAGS=$simulator_ldflags" clean build
 
         cd $BASE_DIR
         mkdir -p $BUILD_DIR/ios_${target}_simulator

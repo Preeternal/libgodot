@@ -42,6 +42,14 @@ from other workflows or repositories are not reused automatically.
 - For no-record mobile builds, absence of microphone API references and retained
   audio output references in native libraries and final packages.
 
+Each native job installs the AccessKit version pinned by Godot. The iOS
+packaging job needs its own copy because it runs in a separate checkout.
+Godot 4.8 enables the screen reader driver when the SDK is present. Its
+static iOS archive leaves AccessKit calls unresolved until the framework
+link. When those references exist, the packager adds the matching arm64
+library from AccessKit.xcframework (device or Simulator) to the inherited
+linker flags. Archives built without AccessKit need no extra library.
+
 The iOS framework links from three roots used by dynamic hosts. The standard
 `libgodot_create_godot_instance` takes three arguments. Hosts that pass a log
 callback and context must resolve `libgodot_create_godot_instance_with_logger`.
@@ -51,6 +59,10 @@ in unused SDL HID, HarfBuzz and ICU code with unresolved dependencies.
 Mobile templates and the macOS lifecycle test set `disable_path_overrides=no`.
 Only pass trusted launch arguments. Android hosts select an asset directory
 with `--path` and iOS hosts select a bundled pack with `--main-pack`.
+
+The iOS C++ bindings use `ios_min_version=15.0` to match the engine.
+The godot-cpp pin defaults to iOS 12, which the Xcode 27 libc++ headers
+flag as unsupported.
 
 After stripping, both engine slices must target iOS 15.0 and retain GLES
 type names, EAGL/GL imports and framework dependencies. The device slice must
@@ -120,9 +132,11 @@ Only the release packaging path has been adapted to 4.8.
 
 ## Local release packaging
 
-With the required build toolchains installed:
+In a clean checkout with the required build toolchains installed, prepare
+the same AccessKit SDK as CI before building the host and mobile targets.
 
 ```sh
+(cd godot && python3 misc/scripts/install_accesskit.py)
 ./build_prebuilt_release.sh
 python3 tools/artifact_manifest.py build/prebuilt/release/no-record --verify
 ```
