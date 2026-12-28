@@ -429,12 +429,12 @@
 				MODULE_VERIFIER_SUPPORTED_LANGUAGES = "objective-c objective-c++";
 				MODULE_VERIFIER_SUPPORTED_LANGUAGE_STANDARDS = "gnu17 gnu++20";
 				OTHER_LDFLAGS = (
-					"-force_load",
+					"-Wl,-u,_libgodot_create_godot_instance,-u,_libgodot_destroy_godot_instance",
 					"\"$(SRCROOT)/libgodot/libgodot.a\"",
 					"-lc++",
 				);
 				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
-					"-force_load",
+					"-Wl,-u,_libgodot_create_godot_instance,-u,_libgodot_destroy_godot_instance",
 					"\"$(SRCROOT)/libgodot/libgodot.a\"",
 					"-lc++",
 					"-framework",
@@ -481,12 +481,12 @@
 				MODULE_VERIFIER_SUPPORTED_LANGUAGES = "objective-c objective-c++";
 				MODULE_VERIFIER_SUPPORTED_LANGUAGE_STANDARDS = "gnu17 gnu++20";
 				OTHER_LDFLAGS = (
-					"-force_load",
+					"-Wl,-u,_libgodot_create_godot_instance,-u,_libgodot_destroy_godot_instance",
 					"\"$(SRCROOT)/libgodot/libgodot.a\"",
 					"-lc++",
 				);
 				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
-					"-force_load",
+					"-Wl,-u,_libgodot_create_godot_instance,-u,_libgodot_destroy_godot_instance",
 					"\"$(SRCROOT)/libgodot/libgodot.a\"",
 					"-lc++",
 					"-framework",

@@ -21,6 +21,9 @@ METAL = ("0000 T __ZN26RenderingDeviceDriverMetal10initializeEv\n"
          "0001 T __ZN27RenderingContextDriverMetal10initializeEv\n")
 GL = ("0000 t __ZN14GLManagerApple10initializeEv\n"
       "0001 T __ZN15RasterizerGLES310initializeEv\n")
+GL_48 = ("0000 t __ZN24DisplayServerEmbeddedIOS22gl_window_make_currentEi\n"
+         "0001 T __ZN15RasterizerGLES310initializeEv\n")
+EXPORTS = "0000 T _libgodot_create_godot_instance\n0001 T _libgodot_destroy_godot_instance\n"
 
 
 class IosRendererTest(unittest.TestCase):
@@ -75,7 +78,10 @@ class IosRendererTest(unittest.TestCase):
     def test_requires_defined_methods_of_both_driver_classes(self):
         self.assertEqual(len(driver_symbols(METAL, "device")), 2)
         self.assertEqual(len(driver_symbols(GL, "simulator")), 2)
-        for slice_name, good in (("device", METAL), ("simulator", GL)):
+        self.assertIn("DisplayServerEmbeddedIOS", driver_symbols(GL_48, "simulator"))
+        with self.assertRaisesRegex(ValueError, "window binding"):
+            driver_symbols(GL_48.replace("22gl_window_make_current", "12swap_buffers"), "simulator")
+        for slice_name, good in (("device", METAL), ("simulator", GL), ("simulator", GL_48)):
             for symbols in ("", good.replace(" T ", " U ").replace(" t ", " U "),
                             good.replace(" T ", " V ").replace(" t ", " V "), good.splitlines()[0]):
                 with self.subTest(slice=slice_name, symbols=symbols), self.assertRaisesRegex(ValueError, "Missing defined"):
@@ -110,6 +116,9 @@ class IosRendererTest(unittest.TestCase):
             bad_symbols = False
             bad_platform = False
             bad_dependencies = False
+            exports = EXPORTS
+            gl_types = "14GLManagerApple\n15RasterizerGLES3\n"
+            gl_import = "_glGetError"
 
             def command(*args):
                 simulator = "simulator" in args[-1]
@@ -117,10 +126,10 @@ class IosRendererTest(unittest.TestCase):
                     return "arm64\n"
                 if args[0] == "nm":
                     if "-u" in args:
-                        return "_OBJC_CLASS_$_EAGLContext\n_OBJC_CLASS_$_CAEAGLLayer\n_glGetError\n"
-                    return GL if simulator else METAL
+                        return f"_OBJC_CLASS_$_EAGLContext\n_OBJC_CLASS_$_CAEAGLLayer\n{gl_import}\n"
+                    return exports + (GL if simulator else METAL)
                 if args[0] == "strings":
-                    return "" if bad_symbols else "14GLManagerApple\n15RasterizerGLES3\n"
+                    return "" if bad_symbols else gl_types
                 if args[-2] == "-l":
                     platform = "2" if bad_platform or not simulator else "7"
                     return f"cmd LC_BUILD_VERSION\n platform {platform}\n minos 15.0\n sdk 26.5\n"
@@ -134,6 +143,15 @@ class IosRendererTest(unittest.TestCase):
                 self.assertEqual({row["slice"] for row in result["slices"]}, {"device", "simulator"})
                 self.assertTrue(all(row["minimum_os"] == "15.0" for row in result["slices"]))
                 self.assertTrue(all(row["runtime"] == "UNVERIFIED" for row in result["slices"]))
+                exports = EXPORTS.replace("T _libgodot_destroy", "U _libgodot_destroy")
+                with self.assertRaisesRegex(ValueError, "Missing LibGodot exports"):
+                    xcframework_record(directory)
+                exports = EXPORTS
+                gl_types = "24DisplayServerEmbeddedIOS\n15RasterizerGLES3\n"
+                with self.assertRaisesRegex(ValueError, "Missing EAGL"):
+                    xcframework_record(directory)
+                gl_import = "_glCheckFramebufferStatus"
+                self.assertEqual(len(xcframework_record(directory)["slices"]), 2)
                 bad_symbols = True
                 with self.assertRaisesRegex(ValueError, "Missing compiled GL"):
                     xcframework_record(directory)

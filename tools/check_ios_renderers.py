@@ -11,7 +11,7 @@ import subprocess
 
 
 DRIVERS = ("RenderingDeviceDriverMetal", "RenderingContextDriverMetal")
-GL_DRIVERS = ("GLManagerApple", "RasterizerGLES3")
+ENTRY_POINTS = {"_libgodot_create_godot_instance", "_libgodot_destroy_godot_instance"}
 POLICY = {
     "device": {"driver": "metal", "rendering_method": "mobile",
                "expected_build_flags": {"metal": True, "opengl3": True, "vulkan": False}},
@@ -20,16 +20,26 @@ POLICY = {
 }
 
 
+def gl_drivers(text: str) -> tuple[str, str]:
+    # 4.8 moved EAGL framebuffer management into the embedded display server.
+    owner = "DisplayServerEmbeddedIOS" if "DisplayServerEmbeddedIOS" in text else "GLManagerApple"
+    return owner, "RasterizerGLES3"
+
+
 def driver_symbols(text: str, slice_name: str) -> dict:
     # Undefined references, RTTI and unrelated Metal helpers are not providers.
     defined = [parts[-1] for line in text.splitlines()
                if len(parts := line.split()) >= 3 and parts[-2] in ("T", "t")]
-    drivers = DRIVERS if slice_name == "device" else GL_DRIVERS
+    drivers = DRIVERS if slice_name == "device" else gl_drivers(text)
     evidence = {driver: sorted(name for name in defined
                               if re.search(r"__?ZNK?" + str(len(driver)) + driver + r"\d", name))
                 for driver in drivers}
     if missing := [name for name, symbols in evidence.items() if not symbols]:
         raise ValueError(f"Missing defined {POLICY[slice_name]['driver']} driver methods: {', '.join(missing)}")
+    if "DisplayServerEmbeddedIOS" in evidence and not any(
+        "22gl_window_make_current" in name for name in evidence["DisplayServerEmbeddedIOS"]
+    ):
+        raise ValueError("Missing defined opengl3 window binding in DisplayServerEmbeddedIOS")
     return evidence
 
 
@@ -78,6 +88,10 @@ def xcframework_record(directory: Path, required_slices=("device", "simulator"))
             raise ValueError(f"XCFramework architecture metadata differs from binary: {identifier}")
         for arch in architectures:
             symbols = command("nm", "-arch", arch, "-gU", str(binary))
+            exports = {parts[-1] for line in symbols.splitlines()
+                       if len(parts := line.split()) >= 3 and parts[-2] == "T"}
+            if missing := ENTRY_POINTS - exports:
+                raise ValueError(f"Missing LibGodot exports in {identifier}/{arch}: {sorted(missing)}")
             minimum = build_version(command("otool", "-arch", arch, "-l", str(binary)), slice_name)
             dependencies = command("otool", "-arch", arch, "-L", str(binary))
             backend_framework = "Metal" if slice_name == "device" else "OpenGLES"
@@ -88,12 +102,14 @@ def xcframework_record(directory: Path, required_slices=("device", "simulator"))
             else:
                 # strip -x removes local GL methods. Retained C++ type identities
                 # plus EAGL/GL imports prove compiled GL code, not a successful frame.
-                types = command("strings", "-arch", arch, "-a", str(binary)).splitlines()
-                required_types = [str(len(name)) + name for name in GL_DRIVERS]
-                if not set(required_types).issubset(types):
+                types = command("strings", "-arch", arch, "-a", str(binary))
+                drivers = gl_drivers(types)
+                required_types = [str(len(name)) + name for name in drivers]
+                if not set(required_types).issubset(types.splitlines()):
                     raise ValueError(f"Missing compiled GL backend type identities: {identifier}/{arch}")
                 imports = command("nm", "-arch", arch, "-u", str(binary))
-                required_imports = ("_OBJC_CLASS_$_EAGLContext", "_OBJC_CLASS_$_CAEAGLLayer", "_glGetError")
+                gl_call = "_glCheckFramebufferStatus" if drivers[0] == "DisplayServerEmbeddedIOS" else "_glGetError"
+                required_imports = ("_OBJC_CLASS_$_EAGLContext", "_OBJC_CLASS_$_CAEAGLLayer", gl_call)
                 if not set(required_imports).issubset(imports.split()):
                     raise ValueError(f"Missing EAGL/OpenGL imports: {identifier}/{arch}")
                 evidence = {"type_identities": required_types, "system_imports": list(required_imports)}

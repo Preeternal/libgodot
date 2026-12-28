@@ -31,15 +31,22 @@ from other workflows or repositories are not reused automatically.
   for ARM64 and 4 KiB for ARM32.
 - Per-ABI godot-cpp headers and builtin storage sizes, checked against the API
   dump with NDK C/C++ syntax checks.
-- iOS architecture, SDL helper definitions and renderer evidence: Metal for
-  devices, OpenGL ES 3 for Simulator.
+- iOS architecture, public SDL device functions and definitions for any
+  referenced iOS helpers. Check Metal on devices and OpenGL ES 3 on Simulator.
 - Final XCFramework architecture/platform metadata, deployment targets,
-  framework dependencies and binary hashes.
+  exported LibGodot entry points, framework dependencies and binary hashes.
 - Public C headers, generated bindings, drawable contracts, instance cleanup
   and recreate smoke checks.
 - Source revisions, generated contract hashes and complete artifact inventories.
 - For no-record mobile builds, absence of microphone API references and retained
   audio output references in native libraries and final packages.
+
+The iOS framework loads archive members reachable from the LibGodot create
+and destroy symbols. These linker roots keep both functions available to
+hosts that resolve them at runtime. Loading every archive member also pulls
+in unused SDL HID, HarfBuzz and ICU code with unresolved dependencies.
+The Simulator check recognizes both the 4.7 GL manager and the 4.8 embedded
+display server. After stripping, it checks type names and EAGL/GL imports.
 
 GPU rendering, input and lifecycle behavior must also be tested in consumer
 applications on the relevant devices and renderers. Compilation and package
