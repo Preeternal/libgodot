@@ -1,21 +1,21 @@
-#!/usr/bin/env python3
 """Regression checks for release selection, identities and binary evidence."""
 
 import itertools
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import artifact_manifest
 import release_set
-from test_ci_tools import fixture_manifest
-from check_no_record import PLAYBACK, CAPTURE
 from check_android_renderers import METHODS, driver_methods
+from check_no_record import CAPTURE, PLAYBACK
 from mobile_profile import flags, maven_version, profile, suffix
+from test_ci_tools import fixture_manifest
+from test_release_assets import package_evidence
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "4.8.0.preeternal.1-rc.1"
@@ -93,31 +93,75 @@ class MobileProfileTest(unittest.TestCase):
                 directory = root / variant
                 directory.mkdir()
                 (directory / "artifacts-manifest.json").write_text("{}")
-                names = [f"libgodot-android-{variant}.zip", f"libgodot-android-{variant}-native-symbols.zip",
-                         f"libgodot-{variant}.xcframework.zip"]
+                names = [
+                    f"libgodot-android-{variant}.zip",
+                    f"libgodot-android-{variant}-native-symbols.zip",
+                    f"libgodot-{variant}.xcframework.zip",
+                ]
                 if variant == "no-record":
                     names.extend(["godot-cpp-android.zip", "libgodot-cpp.xcframework.zip"])
-                inputs[directory] = {"revisions": {}, "build_scripts_sha256": {}, "mobile_profiles": {},
-                                     "version": {"version_major": 4, "version_minor": 8, "version_patch": 0,
-                                                 "version_status": "preeternal.1-rc.1"},
-                                     "contract_sha256": {}, "files": {name: {} for name in names}}
+                os.environ["LIBGODOT_AUDIO_VARIANT"] = variant
+                inputs[directory] = {
+                    "revisions": {},
+                    "build_scripts_sha256": {},
+                    "mobile_profiles": artifact_manifest.profiles("android-ios-local"),
+                    "maven_version": maven_version(BASE),
+                    **package_evidence(),
+                    "version": {
+                        "version_major": 4,
+                        "version_minor": 8,
+                        "version_patch": 0,
+                        "version_status": "preeternal.1-rc.1",
+                    },
+                    "contract_sha256": {},
+                    "files": {name: {} for name in names},
+                }
             with mock.patch.object(release_set, "verify", side_effect=lambda directory, stage: inputs[directory]):
-                self.assertEqual(len(release_set.release_index(root, BASE)["archives"]), 8)
+                index = release_set.release_index(root, BASE)
+                self.assertEqual(len(index["archives"]), 8)
+                ios = index["variants"]["with-recording"]["mobile_profiles"]["ios"]
+                self.assertEqual(ios["archive"], "libgodot-with-recording.xcframework.zip")
+                self.assertEqual(ios["simulator_drivers"], ["opengl3"])
+                self.assertEqual(index["archives"][ios["bindings"]]["path"], "no-record/libgodot-cpp.xcframework.zip")
                 inputs[directory]["contract_sha256"] = {"extension_api.json": "different"}
                 with self.assertRaisesRegex(ValueError, "contract_sha256"):
                     release_set.release_index(root, BASE)
                 inputs[directory]["contract_sha256"] = {}
                 inputs[directory]["files"].popitem()
-                with self.assertRaisesRegex(ValueError, "archives"):
+                with self.assertRaisesRegex(ValueError, "archive"):
                     release_set.release_index(root, BASE)
+
+    def test_release_names_follow_graphics_optimization_and_audio(self):
+        env = {"LIBGODOT_ANDROID_GRAPHICS": "gles", "LIBGODOT_OPTIMIZE": "size", "LIBGODOT_IOS_SIMULATOR": "angle"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            for variant in release_set.VARIANTS:
+                os.environ["LIBGODOT_AUDIO_VARIANT"] = variant
+                manifest = {
+                    "mobile_profiles": artifact_manifest.profiles("android-ios-local"),
+                    "maven_version": maven_version(BASE),
+                    **package_evidence(),
+                }
+                record = release_set.release_variant(manifest, manifest, BASE)
+                profiles = record["mobile_profiles"]
+                self.assertEqual(profiles["android"]["archive"], f"libgodot-android-gles-size-{variant}.zip")
+                self.assertEqual(
+                    profiles["ios"]["archive"], f"libgodot-standard-size-sim-angle-{variant}.xcframework.zip"
+                )
+                suffix = "" if variant == "no-record" else "-with-recording"
+                self.assertEqual(record["maven_version"], BASE + "-gles-size" + suffix)
 
     def test_release_plan(self):
         env = {key: value for key, value in os.environ.items() if not key.startswith("LIBGODOT_")}
         env["GODOT_PUBLISH_VERSION"] = BASE
 
         def plan(*args, **options):
-            return subprocess.run([ROOT / "build_prebuilt_release.sh", "--plan", *args],
-                                  capture_output=True, text=True, env={**env, **options})
+            return subprocess.run(
+                [ROOT / "build_prebuilt_release.sh", "--plan", *args],
+                check=False,
+                capture_output=True,
+                text=True,
+                env={**env, **options},
+            )
 
         result = plan("--both")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -142,9 +186,14 @@ class MobileProfileTest(unittest.TestCase):
         self.assertIn("release/ios-sim-angle-no-record", result.stdout)
         self.assertIn("metal=yes angle=no", result.stdout)
         self.assertIn("metal=no angle=yes", result.stdout)
-        for bad in (dict(LIBGODOT_IOS_SIMULATOR="metal"), dict(LIBGODOT_ANDROID_GRAPHICS="metal"), dict(LIBGODOT_IOS_GRAPHICS="angle"),
-                    dict(LIBGODOT_OPTIMIZE="fast"), dict(LIBGODOT_AUDIO_VARIANT="silent"),
-                    dict(GODOT_PUBLISH_VERSION=BASE + "-gles-size")):
+        for bad in (
+            {"LIBGODOT_IOS_SIMULATOR": "metal"},
+            {"LIBGODOT_ANDROID_GRAPHICS": "metal"},
+            {"LIBGODOT_IOS_GRAPHICS": "angle"},
+            {"LIBGODOT_OPTIMIZE": "fast"},
+            {"LIBGODOT_AUDIO_VARIANT": "silent"},
+            {"GODOT_PUBLISH_VERSION": BASE + "-gles-size"},
+        ):
             with self.subTest(bad):
                 self.assertNotEqual(plan(**bad).returncode, 0)
 
@@ -168,7 +217,7 @@ class MobileProfileTest(unittest.TestCase):
             manifest = fixture_manifest(path, "android-arm32")
             (path / "artifacts-manifest.json").write_text(json.dumps(manifest))
             artifact_manifest.verify(path)
-            for option in (dict(LIBGODOT_ANDROID_GRAPHICS="gles"), dict(LIBGODOT_OPTIMIZE="size")):
+            for option in ({"LIBGODOT_ANDROID_GRAPHICS": "gles"}, {"LIBGODOT_OPTIMIZE": "size"}):
                 with mock.patch.dict(os.environ, option), self.assertRaisesRegex(ValueError, "mobile profiles"):
                     artifact_manifest.verify(path)
 

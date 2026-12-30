@@ -15,14 +15,19 @@ from pathlib import Path
 
 import artifact_manifest as artifacts
 import mobile_profile
-from release_version import base_version, check_version
 from check_no_record import maven_aar
 from engine_config import ndk_version
-from release_set import release_index
+from release_set import (
+    ABIS,
+    VARIANTS,
+    add_archives,
+    new_index,
+    release_index,
+    release_variant,
+)
+from release_version import base_version, check_version
 
 ROOT = artifacts.ROOT
-ABIS = {"arm64": "arm64-v8a", "arm32": "armeabi-v7a"}
-VARIANTS = ("no-record", "with-recording")
 
 
 def notices(ndk):
@@ -61,10 +66,50 @@ def build_id(readelf, path):
     return ids[0]
 
 
-def symbols(inputs, output, maven, version, readelf):
+def android_exports(library, abi, evidence, readelf):
+    if artifacts.digest(library) != evidence["aar_library_sha256"]:
+        raise ValueError(f"Android renderer evidence differs from AAR for {abi}")
+    header = subprocess.check_output([readelf, "-h", library], text=True)
+    machine = "AArch64" if abi == "arm64-v8a" else "ARM"
+    if not re.search(rf"^\s*Machine:\s+{machine}\s*$", header, re.MULTILINE):
+        raise ValueError(f"Wrong ELF machine for {abi}")
+    nm = readelf.with_name("llvm-nm")
+    symbols = subprocess.check_output([nm, "-D", "--defined-only", library], text=True)
+    exports = {line.split()[-1] for line in symbols.splitlines() if " T " in line}
+    required = {"libgodot_create_godot_instance_android", "libgodot_destroy_godot_instance"}
+    jni = {name for name in exports if name.startswith("Java_")}
+    if not required <= exports or "Java_org_godotengine_godot_GodotLib_initialize" not in jni:
+        raise ValueError(f"Missing LibGodot or JNI exports for {abi}")
+    return jni
+
+
+def ios_symbols(path, evidence, tools):
+    def uuid(binary):
+        output = subprocess.check_output([tools / "llvm-dwarfdump", "--uuid", binary], text=True)
+        matches = re.findall(r"^UUID: ([0-9A-Fa-f-]{36}) \(arm64\)", output, re.MULTILINE)
+        if len(matches) != 1:
+            raise ValueError(f"Expected one arm64 UUID for {binary}")
+        return matches[0]
+
+    with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(path) as archive:
+        for row in evidence["slices"]:
+            prefix = "libgodot.xcframework/" + row["identifier"]
+            binary = Path(archive.extract(prefix + "/libgodot.framework/libgodot", tmp))
+            debug = archive.extract(prefix + "/dSYMs/libgodot.framework.dSYM/Contents/Resources/DWARF/libgodot", tmp)
+            if artifacts.digest(binary) != row["binary_sha256"]:
+                raise ValueError(f"iOS renderer evidence differs from {prefix}")
+            if uuid(binary) != uuid(debug):
+                raise ValueError(f"dSYM UUID mismatch for {prefix}")
+            symbols = subprocess.check_output([tools / "llvm-nm", "-g", binary], text=True)
+            if re.search(r"\bU _SDL_", symbols):
+                raise ValueError(f"Unresolved SDL import in {prefix}")
+
+
+def symbols(inputs, output, maven, version, readelf, evidence):
     # Local builds already have a combined archive. Actions builds each ABI separately.
     with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(io.BytesIO(maven_aar(maven, version))) as aar:
         files = {}
+        jni = {}
         for path, abis in inputs:
             with zipfile.ZipFile(path) as archive:
                 names = [n for n in archive.namelist() if not n.endswith("/")]
@@ -76,17 +121,23 @@ def symbols(inputs, output, maven, version, readelf):
                     raw.parent.mkdir(exist_ok=True)
                     with archive.open(name) as src, raw.open("xb") as dst:
                         shutil.copyfileobj(src, dst)
-                    packed = Path(tmp) / "packed.so"
+                    packed = raw.with_name("packed.so")
                     packed.write_bytes(aar.read("jni/" + name))
                     if build_id(readelf, raw) != build_id(readelf, packed):
                         raise ValueError(f"Build ID mismatch for {name}")
+                    if name.endswith("/libgodot_android.so"):
+                        abi = name.split("/")[0]
+                        jni[abi] = android_exports(packed, abi, evidence[abi], readelf)
                     files[name] = raw
+        if jni["arm64-v8a"] != jni["armeabi-v7a"]:
+            raise ValueError("JNI exports differ between Android ABIs")
         if len(inputs) == 1:
             shutil.copyfile(inputs[0][0], output)
         else:
             with zipfile.ZipFile(output, "x", zipfile.ZIP_DEFLATED) as merged:
                 for name, raw in files.items():
                     merged.write(raw, name)
+        return jni["arm64-v8a"]
 
 
 def binding_headers(path):
@@ -99,15 +150,13 @@ def binding_headers(path):
         return headers
 
 
-def collect(root, dest, ci, base, ndk):
-    local = None
-    if not ci:
-        local = release_index(root, base)
-        if local != json.loads((root / "release.json").read_text()):
-            raise ValueError("Local release index differs from verified artifacts")
+def collect(root, dest, base, ndk, *, local=None):
+    """Stage a verified local index or verify the four Actions inputs in place."""
+    ci = local is None
     host = "darwin-x86_64" if sys.platform == "darwin" else "linux-x86_64"
     readelf = ndk / "toolchains/llvm/prebuilt" / host / "bin/llvm-readelf"
-    index = {"schema": "libgodot-release-assets/v1", "tag": base, "variants": {}}
+    index = new_index(base)
+    exports = {}
     (dest / "THIRD_PARTY_NOTICES.txt").write_text(notices(ndk))
     with zipfile.ZipFile(dest / "provenance.zip", "x", zipfile.ZIP_DEFLATED) as evidence:
         if local:
@@ -116,62 +165,72 @@ def collect(root, dest, ci, base, ndk):
             os.environ["LIBGODOT_AUDIO_VARIANT"] = variant
             version = mobile_profile.maven_version(base)
             os.environ["GODOT_PUBLISH_VERSION"] = version
-            android = "libgodot-android" + mobile_profile.suffix("android")
-            ios = "libgodot" + mobile_profile.suffix("ios") + ".xcframework.zip"
             if ci:
                 dirs = {
-                    "android-package": root / android,
+                    "android-package": root / ("libgodot-android" + mobile_profile.suffix("android")),
                     "ios-packages": root / ("libgodot-ios-xcframeworks" + mobile_profile.suffix("ios")),
                 }
             else:
                 dirs = {"android-ios-local": root / variant}
-            profiles = {}
+            manifests = {}
             for stage, directory in dirs.items():
                 if ci:
                     manifest = artifacts.verify(directory, stage)
                     if manifest["run"].get("GITHUB_SHA") != os.environ.get("GITHUB_SHA"):
                         raise ValueError("Unexpected Actions commit")
                 else:
-                    manifest = json.loads((directory / "artifacts-manifest.json").read_text())
+                    path = directory / "artifacts-manifest.json"
+                    if artifacts.digest(path) != local["variants"][variant]["manifest_sha256"]:
+                        raise ValueError(f"Local manifest changed after verification: {variant}")
+                    manifest = json.loads(path.read_text())
                 for key in ("revisions", "version", "contract_sha256", "build_scripts_sha256"):
                     if index.setdefault(key, manifest[key]) != manifest[key]:
                         raise ValueError(f"Inconsistent {key} in {directory}")
                 check_version(manifest["version"], base)
-                profiles.update(manifest["mobile_profiles"])
-                if stage.startswith("android") and manifest["maven_version"] != version:
-                    raise ValueError("Unexpected Maven coordinate")
+                for platform in manifest["mobile_profiles"]:
+                    manifests[platform] = manifest
                 for file in ["artifacts-manifest.json", *manifest["files"]]:
                     if "/" not in file and (file.endswith(".json") or file in artifacts.CONTRACT):
                         evidence.write(directory / file, f"{variant}/{stage}/{file}")
-            index["variants"][variant] = {"mobile_profiles": profiles, "maven_version": version}
+            record = release_variant(manifests["android"], manifests["ios"], base)
+            index["variants"][variant] = record
+            profiles = record["mobile_profiles"]
             android_dir = dirs["android-package"] if ci else root / variant
             ios_dir = dirs["ios-packages"] if ci else root / variant
-            for directory, name in ((android_dir, android + ".zip"), (ios_dir, ios)):
+            for platform, directory in (("android", android_dir), ("ios", ios_dir)):
+                name = profiles[platform]["archive"]
                 shutil.copyfile(directory / name, dest / name)
-            for directory, name in (
-                (android_dir, "godot-cpp-android.zip"),
-                (ios_dir, "libgodot-cpp.xcframework.zip"),
-            ):
+                name = profiles[platform]["bindings"]
                 if variant == "no-record":
                     binding_headers(directory / name)
                     shutil.copyfile(directory / name, dest / name)
                 elif ci and binding_headers(directory / name) != binding_headers(dest / name):
                     raise ValueError(f"Shared binding headers differ: {name}")
-            name = android + "-native-symbols.zip"
+            ios_symbols(dest / profiles["ios"]["archive"], manifests["ios"]["renderer_evidence"], readelf.parent)
+            name = profiles["android"]["symbols"]
             inputs = (
                 [(android_dir / f"{arch}-native-symbols.zip", [abi]) for arch, abi in ABIS.items()]
                 if ci
                 else [(android_dir / name, ABIS.values())]
             )
-            symbols(inputs, dest / name, dest / (android + ".zip"), version, readelf)
+            exports[variant] = symbols(
+                inputs,
+                dest / name,
+                dest / profiles["android"]["archive"],
+                version,
+                readelf,
+                manifests["android"]["android_renderer_evidence"],
+            )
 
-    index["files"] = artifacts.inventory(dest)
-    if local:
-        for name, item in local["archives"].items():
-            if index["files"][name]["sha256"] != item["sha256"]:
-                raise ValueError(f"Staged ZIP differs from release set: {name}")
+    if exports["no-record"] != exports["with-recording"]:
+        raise ValueError("JNI exports differ between audio variants")
+    files = artifacts.inventory(dest)
+    for variant in VARIANTS:
+        add_archives(index, variant, files)
+    if not ci and index["archives"] != local["archives"]:
+        raise ValueError("Staged ZIPs differ from release set")
     (dest / "mobile-release.json").write_text(json.dumps(index, indent=2) + "\n")
-    sums = {name: info["sha256"] for name, info in index["files"].items()}
+    sums = {name: info["sha256"] for name, info in files.items()}
     sums["mobile-release.json"] = artifacts.digest(dest / "mobile-release.json")
     (dest / "SHA256SUMS").write_text("".join(f"{sums[name]}  {name}\n" for name in sorted(sums)))
 
@@ -193,7 +252,13 @@ def main():
     with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
         dest = Path(tmp) / "assets"
         dest.mkdir()
-        collect(args.root, dest, args.ci, base_version(), ndk)
+        base = base_version()
+        local = None
+        if not args.ci:
+            local = release_index(args.root, base)
+            if local != json.loads((args.root / "release.json").read_text()):
+                raise ValueError("Local release index differs from verified artifacts")
+        collect(args.root, dest, base, ndk, local=local)
         dest.rename(args.output)
     print(f"Prepared release assets: {args.output}")
 

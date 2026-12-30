@@ -181,10 +181,10 @@ python3 tools/release_set.py "build/prebuilt/sets/$(git rev-parse --short HEAD)"
 The builds run sequentially under one lock. Each audio directory contains
 its own engine ZIPs, Android symbol ZIP, four API files and evidence. The
 two shared C++ ZIPs are built once alongside the first variant (`no-record`).
-Use `release.json` to locate the eight archives and verify SHA-256 values,
-source revisions, API and both Maven versions. Only a complete pair produces
-an index. Completed sets are preserved. Use a separate checkout to build
-another set for the same commit. To match a specific Actions tag, export
+Use the [SDK manifest](#sdk-manifest) in `release.json` to locate the eight
+archives and verify SHA-256 values, source revisions, API and both Maven
+versions. Only a complete pair produces an index. Completed sets are preserved.
+Use a separate checkout to build another set for the same commit. To match a specific Actions tag, export
 `GODOT_PUBLISH_VERSION` with that tag before building. Keep it set through
 index verification and staging. It also determines the engine version.
 
@@ -284,12 +284,56 @@ Upload the files individually to one release. Keep the names and checksums.
 | `godot-cpp-android.zip`, `libgodot-cpp.xcframework.zip` | 2 | Shared bindings from the playback-only build |
 | `libgodot-android-<audio>-native-symbols.zip` | 2 | Symbols for both ABIs matched to AAR Build IDs |
 | `provenance.zip` | 1 | Original manifests, API, audio audits and renderer evidence, grouped by input |
-| `mobile-release.json`, `SHA256SUMS`, `THIRD_PARTY_NOTICES.txt` | 3 | Flat file inventory, checksums and separate distribution notices |
+| `mobile-release.json`, `SHA256SUMS`, `THIRD_PARTY_NOTICES.txt` | 3 | SDK manifest, checksums and separate distribution notices |
 
 The script preserves input SDK ZIPs. CI combines per-ABI Android symbols
-after verifying the two builds. These checks do not run a mobile application.
+after verifying the two builds. Staging checks the renderer reports against
+the actual engine digests, compares ELF machines and JNI exports across both
+ABIs and audio modes, matches each Apple binary to its dSYM by UUID and
+rejects unresolved SDL imports. These checks do not run a mobile application.
 Keep the notices alongside the downloads. A consumer downloading individual
 SDKs needs the applicable notices as well.
+
+## SDK manifest
+
+The local `release.json` and staged `mobile-release.json` use
+`libgodot-mobile-release/v1`. This replaces the draft
+`libgodot-release-assets/v1` inventory for 4.8. Use `archives` for the eight SDK
+ZIPs and `SHA256SUMS` for the full staged directory, including the manifest,
+notices and provenance. The original build reports remain in `provenance.zip`.
+
+1. Select `variants["no-record"]` or `variants["with-recording"]` independently
+   for each platform. Both include playback. Read `mobile_profiles.android`
+   or `mobile_profiles.ios` from that variant. Only listed profiles are available.
+2. Check `graphics`, `audio_input`, `optimize`, `lto` and the device `drivers`.
+   On iOS, read `simulator_drivers` separately. Only the Simulator can list
+   `opengl3_angle`. The profile ID identifies the full configuration.
+3. Use the profile's `archive` and `bindings` as keys into `archives`. Each
+   key is the exact release asset name. Use its `path` relative to a local
+   set, or download the key directly from the release named by `tag`.
+   Verify `sha256` before extraction. Both recording modes reference the
+   same bindings. Pin `revisions` and `contract_sha256` with the set.
+4. For Android, use `com.migeran.libgodot:godot:<maven_version>` from the
+   selected variant, the matching ABI directory in the bindings ZIP and
+   the separate `symbols` archive. On iOS, `xcframework` is the engine path
+   inside the ZIP. Each slice includes its own dSYM.
+
+Inspect a staged set from the directory containing `mobile-release.json`.
+
+```sh
+python3 - <<'PYTHON'
+import json
+from pathlib import Path
+
+index = json.loads(Path("mobile-release.json").read_text())
+for audio, variant in index["variants"].items():
+    for platform, profile in variant["mobile_profiles"].items():
+        name = profile["archive"]
+        print(platform, audio, profile["id"], profile["drivers"], profile.get("simulator_drivers", []))
+        target = variant["maven_version"] if platform == "android" else profile["xcframework"]
+        print(name, index["archives"][name]["sha256"], target)
+PYTHON
+```
 
 ## Rebuilding 4.7.2.preeternal.2
 
