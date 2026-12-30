@@ -3,10 +3,11 @@
 import argparse
 import json
 import os
-from pathlib import Path
 import re
+from pathlib import Path
 
 from mobile_profile import maven_version
+from release_matrix import actions_matrix
 
 ROOT = Path(__file__).resolve().parents[1]
 # Push builds and local development have no release form.
@@ -47,13 +48,19 @@ def dispatch_tag(mode, tag, audio):
         notes_path(tag)
         if audio != "both":
             raise ValueError("A GitHub release requires both audio variants")
-        if tag == FIRST_RC and any(
-            os.environ.get(key) != value for key, value in (
-                ("LIBGODOT_ANDROID_GRAPHICS", "standard"), ("LIBGODOT_IOS_GRAPHICS", "standard"),
-                ("LIBGODOT_IOS_SIMULATOR", "angle"), ("LIBGODOT_OPTIMIZE", "speed_trace"),
-            )
-        ):
-            raise ValueError("The first RC notes require standard graphics, Simulator ANGLE and speed_trace")
+    if audio == "both" and any(
+        os.environ.get(key, value) != value
+        for key, value in (
+            ("LIBGODOT_ANDROID_GRAPHICS", "standard"),
+            ("LIBGODOT_IOS_GRAPHICS", "standard"),
+            ("LIBGODOT_IOS_SIMULATOR", "angle"),
+            ("LIBGODOT_OPTIMIZE", "speed_trace"),
+        )
+    ):
+        raise ValueError(
+            "The full release matrix requires the form defaults (including Simulator ANGLE). "
+            "Select one audio mode for a custom experiment."
+        )
     return tag
 
 
@@ -68,6 +75,8 @@ def main():
             for key, value in (("GODOT_PUBLISH_VERSION", tag), ("GODOT_VERSION_STATUS", tag.split(".", 3)[3])):
                 print(f"{key}={value}", file=output)
                 print(f"{key}={value}", file=env)
+            matrix = actions_matrix(os.environ["AUDIO_SELECTION"])
+            print("matrix=" + json.dumps(matrix, separators=(",", ":")), file=output)
     elif args.check_api:
         check_version(json.loads(args.check_api.read_text())["header"], base_version())
     else:

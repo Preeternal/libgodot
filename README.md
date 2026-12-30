@@ -137,15 +137,16 @@ even when macOS runners are unavailable. iOS packages separately on macOS. The
 [contract checks](.github/workflows/libgodot_48_contract.yml) cover public headers,
 generated bindings and engine lifecycle on macOS.
 For manual runs, select **LibGodot 4.8 Builds** and choose `libgodot_48`
-under **Use workflow from**. The defaults include both audio profiles and Simulator ANGLE.
+under **Use workflow from**. The defaults build the
+[full release matrix](doc/CI.md#release-matrix) with both audio modes and Simulator ANGLE.
 Choose [a release mode](doc/CI.md#github-releases) to build only, prepare a
-draft with all 12 assets or publish after verification. Only the last two
+draft with all 22 assets or publish after verification. Only the last two
 modes can write to GitHub. The selected tag sets the SDK version and selects
 the [release notes](releases/).
 
 For a [local release set](doc/CI.md#local-release-packaging) run
-`./build_prebuilt_release.sh --both` in a clean pinned checkout. This builds both
-audio variants and one pair of shared C++ binding archives. The legacy Swift
+`./build_prebuilt_release.sh --both` in a clean pinned checkout. This builds ten
+engine packages and one pair of shared C++ binding archives. The legacy Swift
 sample targets older APIs and is outside this SDK's validation matrix.
 
 See [CI and artifact verification](doc/CI.md) for build manifests and checksums.

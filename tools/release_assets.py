@@ -1,7 +1,6 @@
 """Stage verified mobile SDKs without publishing or rewriting SDK ZIPs."""
 
 import argparse
-import hashlib
 import io
 import json
 import os
@@ -15,17 +14,11 @@ from pathlib import Path
 
 import artifact_manifest as artifacts
 import mobile_profile
+from check_elf_alignment import check_alignment
 from check_no_record import maven_aar
 from engine_config import ndk_version
-from release_set import (
-    ABIS,
-    VARIANTS,
-    add_archives,
-    new_index,
-    release_index,
-    release_variant,
-)
-from release_version import base_version, check_version
+from release_set import ABIS, verified_packages
+from release_version import base_version
 
 ROOT = artifacts.ROOT
 
@@ -46,13 +39,12 @@ def notices(ndk):
         "AccessKit C 0.23.1, MIT option. Copyright 2023 The AccessKit Authors",
         ROOT / "godot/thirdparty/accesskit/LICENSE-MIT",
     )
-    if mobile_profile.simulator_backend() == "angle":
-        add("Preeternal tools, Simulator thread-name helper", Path(__file__).with_name("LICENSE"))
-        extra = Path(__file__).with_name("angle-notices.txt")
-        if mobile_profile.ANGLE_VERSION not in extra.read_text():
-            raise ValueError("Update the notices for the selected ANGLE version")
-        add("ANGLE, iOS Simulator only", ROOT / "godot/thirdparty/angle/LICENSE")
-        add("ANGLE build and dependencies", extra)
+    add("Preeternal tools, Simulator thread-name helper", Path(__file__).with_name("LICENSE"))
+    extra = Path(__file__).with_name("angle-notices.txt")
+    if mobile_profile.ANGLE_VERSION not in extra.read_text():
+        raise ValueError("Update the notices for the selected ANGLE version")
+    add("ANGLE, iOS Simulator only", ROOT / "godot/thirdparty/angle/LICENSE")
+    add("ANGLE build and dependencies", extra)
     for file in ("NOTICE", "NOTICE.toolchain"):
         add(f"Android NDK {ndk.name} {file}", ndk / file)
     return "".join(parts)
@@ -125,8 +117,10 @@ def symbols(inputs, output, maven, version, readelf, evidence):
                     packed.write_bytes(aar.read("jni/" + name))
                     if build_id(readelf, raw) != build_id(readelf, packed):
                         raise ValueError(f"Build ID mismatch for {name}")
+                    abi = name.split("/")[0]
+                    headers = subprocess.check_output([readelf, "-lW", packed], text=True)
+                    check_alignment(headers, "arm64" if abi == "arm64-v8a" else "arm32")
                     if name.endswith("/libgodot_android.so"):
-                        abi = name.split("/")[0]
                         jni[abi] = android_exports(packed, abi, evidence[abi], readelf)
                     files[name] = raw
         if jni["arm64-v8a"] != jni["armeabi-v7a"]:
@@ -140,95 +134,54 @@ def symbols(inputs, output, maven, version, readelf, evidence):
         return jni["arm64-v8a"]
 
 
-def binding_headers(path):
-    with zipfile.ZipFile(path) as archive:
-        headers = {
-            n: hashlib.sha256(archive.read(n)).hexdigest() for n in archive.namelist() if n.endswith((".h", ".hpp"))
-        }
-        if not headers or not any(n.endswith("/libgodot-cpp.a") for n in archive.namelist()):
-            raise ValueError(f"Missing C++ SDK in {path}")
-        return headers
-
-
-def collect(root, dest, base, ndk, *, local=None):
-    """Stage a verified local index or verify the four Actions inputs in place."""
-    ci = local is None
+def collect(root, dest, base, ndk, *, ci=False):
+    """Stage only verified inputs. Local archives must survive staging unchanged."""
+    index, packages = verified_packages(root, base, ci=ci)
+    if not ci and index != json.loads((root / "release.json").read_text()):
+        raise ValueError("Local release index differs from verified artifacts")
     host = "darwin-x86_64" if sys.platform == "darwin" else "linux-x86_64"
     readelf = ndk / "toolchains/llvm/prebuilt" / host / "bin/llvm-readelf"
-    index = new_index(base)
-    exports = {}
+    exports = None
     (dest / "THIRD_PARTY_NOTICES.txt").write_text(notices(ndk))
     with zipfile.ZipFile(dest / "provenance.zip", "x", zipfile.ZIP_DEFLATED) as evidence:
-        if local:
+        if not ci:
             evidence.write(root / "release.json", "release.json")
-        for variant in VARIANTS:
-            os.environ["LIBGODOT_AUDIO_VARIANT"] = variant
-            version = mobile_profile.maven_version(base)
-            os.environ["GODOT_PUBLISH_VERSION"] = version
-            if ci:
-                dirs = {
-                    "android-package": root / ("libgodot-android" + mobile_profile.suffix("android")),
-                    "ios-packages": root / ("libgodot-ios-xcframeworks" + mobile_profile.suffix("ios")),
-                }
-            else:
-                dirs = {"android-ios-local": root / variant}
-            manifests = {}
-            for stage, directory in dirs.items():
-                if ci:
-                    manifest = artifacts.verify(directory, stage)
-                    if manifest["run"].get("GITHUB_SHA") != os.environ.get("GITHUB_SHA"):
-                        raise ValueError("Unexpected Actions commit")
-                else:
-                    path = directory / "artifacts-manifest.json"
-                    if artifacts.digest(path) != local["variants"][variant]["manifest_sha256"]:
-                        raise ValueError(f"Local manifest changed after verification: {variant}")
-                    manifest = json.loads(path.read_text())
-                for key in ("revisions", "version", "contract_sha256", "build_scripts_sha256"):
-                    if index.setdefault(key, manifest[key]) != manifest[key]:
-                        raise ValueError(f"Inconsistent {key} in {directory}")
-                check_version(manifest["version"], base)
-                for platform in manifest["mobile_profiles"]:
-                    manifests[platform] = manifest
-                for file in ["artifacts-manifest.json", *manifest["files"]]:
-                    if "/" not in file and (file.endswith(".json") or file in artifacts.CONTRACT):
-                        evidence.write(directory / file, f"{variant}/{stage}/{file}")
-            record = release_variant(manifests["android"], manifests["ios"], base)
-            index["variants"][variant] = record
-            profiles = record["mobile_profiles"]
-            android_dir = dirs["android-package"] if ci else root / variant
-            ios_dir = dirs["ios-packages"] if ci else root / variant
-            for platform, directory in (("android", android_dir), ("ios", ios_dir)):
-                name = profiles[platform]["archive"]
+        for build, directory, manifest, profile in packages:
+            for file in ["artifacts-manifest.json", *manifest["files"]]:
+                if "/" not in file and (file.endswith(".json") or file in artifacts.CONTRACT):
+                    evidence.write(directory / file, f"{profile['id']}/{file}")
+            names = [profile["archive"]]
+            if build.shared_bindings:
+                names.append(profile["bindings"])
+            for name in names:
                 shutil.copyfile(directory / name, dest / name)
-                name = profiles[platform]["bindings"]
-                if variant == "no-record":
-                    binding_headers(directory / name)
-                    shutil.copyfile(directory / name, dest / name)
-                elif ci and binding_headers(directory / name) != binding_headers(dest / name):
-                    raise ValueError(f"Shared binding headers differ: {name}")
-            ios_symbols(dest / profiles["ios"]["archive"], manifests["ios"]["renderer_evidence"], readelf.parent)
-            name = profiles["android"]["symbols"]
+                if ci:
+                    index["archives"][name].update(manifest["files"][name])
+            engine = dest / profile["archive"]
+            if build.platform == "ios":
+                ios_symbols(engine, manifest["renderer_evidence"], readelf.parent)
+                continue
+            name = profile["symbols"]
             inputs = (
-                [(android_dir / f"{arch}-native-symbols.zip", [abi]) for arch, abi in ABIS.items()]
+                [(directory / f"{arch}-native-symbols.zip", [abi]) for arch, abi in ABIS.items()]
                 if ci
-                else [(android_dir / name, ABIS.values())]
+                else [(directory / name, ABIS.values())]
             )
-            exports[variant] = symbols(
-                inputs,
-                dest / name,
-                dest / profiles["android"]["archive"],
-                version,
-                readelf,
-                manifests["android"]["android_renderer_evidence"],
+            jni = symbols(
+                inputs, dest / name, engine, manifest["maven_version"], readelf, manifest["android_renderer_evidence"]
             )
+            if exports is not None and exports != jni:
+                raise ValueError(f"JNI exports differ across Android profiles: {profile['id']}")
+            exports = jni
 
-    if exports["no-record"] != exports["with-recording"]:
-        raise ValueError("JNI exports differ between audio variants")
     files = artifacts.inventory(dest)
-    for variant in VARIANTS:
-        add_archives(index, variant, files)
-    if not ci and index["archives"] != local["archives"]:
-        raise ValueError("Staged ZIPs differ from release set")
+    if set(files) != set(index["archives"]) | {"provenance.zip", "THIRD_PARTY_NOTICES.txt"}:
+        raise ValueError("Unexpected staged assets")
+    for name, item in index["archives"].items():
+        if ci and name.endswith("-native-symbols.zip"):
+            item.update(files[name])
+        elif item["sha256"] != files[name]["sha256"] or item["bytes"] != files[name]["bytes"]:
+            raise ValueError(f"Staged ZIP differs from verified input: {name}")
     (dest / "mobile-release.json").write_text(json.dumps(index, indent=2) + "\n")
     sums = {name: info["sha256"] for name, info in files.items()}
     sums["mobile-release.json"] = artifacts.digest(dest / "mobile-release.json")
@@ -239,7 +192,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path, help="Verified --both directory or downloaded Actions packages")
     parser.add_argument("output", type=Path, help="New directory for manual upload")
-    parser.add_argument("--ci", action="store_true", help="Verify the four same-run Actions packages")
+    parser.add_argument("--ci", action="store_true", help="Verify the ten same-run Actions packages")
     args = parser.parse_args()
     version = ndk_version(ROOT / "godot")
     sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
@@ -252,13 +205,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
         dest = Path(tmp) / "assets"
         dest.mkdir()
-        base = base_version()
-        local = None
-        if not args.ci:
-            local = release_index(args.root, base)
-            if local != json.loads((args.root / "release.json").read_text()):
-                raise ValueError("Local release index differs from verified artifacts")
-        collect(args.root, dest, base, ndk, local=local)
+        collect(args.root, dest, base_version(), ndk, ci=args.ci)
         dest.rename(args.output)
     print(f"Prepared release assets: {args.output}")
 

@@ -8,9 +8,9 @@ Check the build manifest for the engine revision during a version transition.
 These jobs do not use SwiftGodot or SwiftGodotKit.
 
 Push and pull request builds use the [no-record audio variant](Audio-variants.md).
-Manual dispatch can select graphics, optimization and microphone support.
+Manual dispatch can select a single experiment or the complete release.
 Each [profile job](../.github/workflows/libgodot_48_profile.yml) uses Python 3.14
-with the standard Zstd module. The `both` selection runs the profile twice.
+with the standard Zstd module. Each job builds one platform configuration.
 Both audio variants retain playback.
 The host editor and macOS contract jobs keep their regular audio configuration.
 
@@ -101,7 +101,7 @@ checks alone do not establish runtime compatibility.
 | libgodot-macos | ARM64 template_debug shared library, editor, generated contract, manifest and tools |
 | libgodot-ios-xcframeworks | Engine and godot-cpp XCFramework archives, engine dSYMs, renderer metadata, native input provenance and logs |
 | libgodot-contract | API/binding compilation and public C ABI lifecycle/recreate diagnostics |
-| libgodot-release-assets | 12 release files, available with `audio_variant=both` after all checks pass |
+| libgodot-release-assets | 22 release files, available with `audio_variant=both` after all checks pass |
 
 Only mobile native and package artifacts end in `-no-record` or `-with-recording`.
 Non-default platform profiles appear before that suffix. For example, with
@@ -156,6 +156,29 @@ excluded providers, then compare its ELF `.text` hash to the packaged library
 and check LOAD alignment. The [audio checks](Audio-variants.md) cover both variants.
 Only the release packaging path has been adapted to 4.8.
 
+## Release matrix
+
+The [release matrix](../tools/release_matrix.py) drives local `--both` runs and
+the Actions `audio_variant=both` selection. Each row builds once with
+`no-record` and once with `with-recording`. Both retain playback. A consumer
+chooses one row and audio mode per platform independently. The default on
+each platform is `standard` with `speed_trace` and `no-record`.
+
+| Platform | Consumer selection | Device drivers | Engine optimization | Archive pattern |
+| --- | --- | --- | --- | --- |
+| Android | `standard` | GLES + Vulkan | `speed_trace` | `libgodot-android-<audio>.zip` |
+| Android | `gles` | GLES only | `speed_trace` | `libgodot-android-gles-speed_trace-<audio>.zip` |
+| Android | `gles-size` | GLES only | `size` | `libgodot-android-gles-size-<audio>.zip` |
+| iOS | `standard` | Metal + GLES | `speed_trace` | `libgodot-sim-angle-<audio>.xcframework.zip` |
+| iOS | `standard-size` | Metal + GLES | `size` | `libgodot-standard-size-sim-angle-<audio>.xcframework.zip` |
+
+Android includes ARM64 and ARM32. GLES-only builds disable RenderingDevice.
+Both iOS profiles include an arm64 iPhone slice and an arm64 Simulator slice
+with EAGL and ANGLE. Only the Simulator links ANGLE. The compiler settings are
+`speed_trace` (-O2) or `size` (-Os), with LTO off on Android and full LTO on iOS.
+The [single-build controls](#mobile-release-profiles) also support experiments
+outside this table.
+
 ## Local release packaging
 
 In a clean checkout with the required build toolchains installed, prepare
@@ -174,17 +197,22 @@ To build a complete set from a single checkout, use the same setup and run
 
 ```sh
 ./build_prebuilt_release.sh --both --plan
+python3 tools/ios_angle.py --download
 ./build_prebuilt_release.sh --both
 python3 tools/release_set.py "build/prebuilt/sets/$(git rev-parse --short HEAD)" --verify
 ```
 
-The builds run sequentially under one lock. Each audio directory contains
-its own engine ZIPs, Android symbol ZIP, four API files and evidence. The
-two shared C++ ZIPs are built once alongside the first variant (`no-record`).
-Use the [SDK manifest](#sdk-manifest) in `release.json` to locate the eight
-archives and verify SHA-256 values, source revisions, API and both Maven
-versions. Only a complete pair produces an index. Completed sets are preserved.
-Use a separate checkout to build another set for the same commit. To match a specific Actions tag, export
+The ten builds run sequentially under one lock, with separate engine cache
+directories when `SCONS_CACHE` is set. Each package under `inputs/` keeps its
+manifest, four API files, reports and ZIPs. The script hard-links those ZIPs
+into `no-record/` or `with-recording/`. The two shared C++ SDKs are built once
+with the standard playback-only engines. Preserve the inputs for verification
+and staging. Consumers need only `release.json` and the selected relative paths.
+The [SDK manifest](#sdk-manifest) is written only after all 18 archives pass
+verification. Completed sets are preserved. Use a separate checkout to build
+another set for the same commit.
+
+To match a specific Actions tag, export
 `GODOT_PUBLISH_VERSION` with that tag before building. Keep it set through
 index verification and staging. It also determines the engine version.
 
@@ -194,14 +222,15 @@ Open **Actions → LibGodot 4.8 Builds → Run workflow**. Choose
 **libgodot_48** under **Use workflow from**. Enter the new tag in `release_tag`. For the first candidate,
 use `4.8.0.preeternal.1-rc.1` with the form defaults of `standard` graphics on
 both platforms, `speed_trace`, `ios_simulator=angle` and `audio_variant=both`.
-The last two defaults apply only to manual runs. Push and pull request
-builds use EAGL and playback only and cannot publish.
+The form defaults select the entire [release matrix](#release-matrix).
+Choose one audio mode for a custom experiment in `build` mode. Push and pull
+request builds use standard graphics, EAGL and playback only and cannot publish.
 
 | Mode | Result after verification |
 | --- | --- |
 | `build` (default) | Downloadable Actions artifacts. Selecting `both` also prepares the full set. No GitHub release or tag. |
-| `draft` | New draft with notes and 12 attached files. Review, edit and publish it from Releases. |
-| `publish` | New draft followed by automatic publication after GitHub confirms all 12 file digests. |
+| `draft` | New draft with notes and 22 attached files. Review, edit and publish it from Releases. |
+| `publish` | New draft followed by automatic publication after GitHub confirms all 22 file digests. |
 
 ### Before a release
 
@@ -214,8 +243,10 @@ builds use EAGL and playback only and cannot publish.
    The tag supplies the Godot status and Maven base. The package checks verify
    the generated API header, Maven coordinates and source commits. Only
    `build` accepts an empty tag, using the [local default](../tools/release_version.py).
-3. For `draft` and `publish`, select both audio profiles. The first RC also
-   checks the form defaults against its documented package selection.
+3. For `draft` and `publish`, select `both`. Preflight rejects custom graphics,
+   Simulator or optimization settings with this selection. Before uploading,
+   the workflow checks exact asset names, profile IDs, Maven versions, archive
+   sizes, SHA-256 values and the ten package manifests in `provenance.zip`.
    When changing CI, copy the three `.github/workflows/libgodot_48_*.yml`
    files unchanged to `master`. Keep the existing 4.7 workflows there.
    Only the selected `libgodot_48` commit supplies the scripts, engine pins
@@ -250,20 +281,16 @@ For manual upload, choose `build` with `audio_variant=both`. Download
 `libgodot-release-assets` from Actions within 14 days. Extract the outer ZIP
 and run `shasum -a 256 -c SHA256SUMS` inside it. Check `tag` and
 `revisions.libgodot` in `mobile-release.json`. Create that tag at the recorded
-commit and attach the 12 files individually to the release. Leave the inner
+commit and attach the 22 files individually to the release. Leave the inner
 ZIPs intact so consumers can fetch them by name.
 
 For the local equivalent, use a clean Apple Silicon checkout with the pinned
 submodules, Xcode, SCons, Python 3.14+, JDK 17 and Android SDK with the NDK
 reported by `python3 tools/engine_config.py`. Set `ANDROID_HOME` to that SDK.
-For an EAGL-only control use a separate checkout, set
-`LIBGODOT_IOS_SIMULATOR=eagl` and omit the ANGLE download.
 
 ```sh
 (cd godot && python3 misc/scripts/install_accesskit.py)
 python3 tools/ios_angle.py --download
-export LIBGODOT_IOS_SIMULATOR=angle
-export LIBGODOT_ANDROID_GRAPHICS=standard LIBGODOT_IOS_GRAPHICS=standard LIBGODOT_OPTIMIZE=speed_trace
 ./build_prebuilt_release.sh --both --plan
 ./build_prebuilt_release.sh --both
 sha=$(git rev-parse --short HEAD)
@@ -271,26 +298,31 @@ python3 -B tools/release_assets.py "build/prebuilt/sets/$sha" "build/assets/$sha
 (cd "build/assets/$sha" && shasum -a 256 -c SHA256SUMS)
 ```
 
-For an existing verified set on the same clean revision, set the same profile
-and run only the last three commands. The destination must be new. Review
+For an existing verified set on the same clean revision and tag, run only
+the last three commands. The destination must be new. Review
 [licensing by component](../LICENSE.md) and third-party coverage before
 redistribution. Use the commit in `mobile-release.json` for the tag.
 Upload the files individually to one release. Keep the names and checksums.
 
 | Files | Count | Contents |
 | --- | ---: | --- |
-| `libgodot-android-<audio>.zip` | 2 | Local Maven repository with one AAR for ARM64 and ARM32 |
-| `libgodot-sim-angle-<audio>.xcframework.zip` | 2 | iPhone and Simulator plus dSYMs. EAGL-only builds omit `-sim-angle` |
+| Android engine ZIPs from the [matrix](#release-matrix) | 6 | One Maven repository per ZIP with one AAR for ARM64 and ARM32 |
+| iOS engine XCFramework ZIPs | 4 | iPhone and Simulator plus dSYMs |
 | `godot-cpp-android.zip`, `libgodot-cpp.xcframework.zip` | 2 | Shared bindings from the playback-only build |
-| `libgodot-android-<audio>-native-symbols.zip` | 2 | Symbols for both ABIs matched to AAR Build IDs |
+| Android engine name with `.zip` replaced by `-native-symbols.zip` | 6 | Symbols for both ABIs matched to AAR Build IDs |
 | `provenance.zip` | 1 | Original manifests, API, audio audits and renderer evidence, grouped by input |
 | `mobile-release.json`, `SHA256SUMS`, `THIRD_PARTY_NOTICES.txt` | 3 | SDK manifest, checksums and separate distribution notices |
 
-The script preserves input SDK ZIPs. CI combines per-ABI Android symbols
-after verifying the two builds. Staging checks the renderer reports against
-the actual engine digests, compares ELF machines and JNI exports across both
-ABIs and audio modes, matches each Apple binary to its dSYM by UUID and
-rejects unresolved SDL imports. These checks do not run a mobile application.
+The script preserves engine and binding ZIPs. CI combines per-ABI Android
+symbols after verifying Build IDs. Staging compares renderer reports to engine
+digests, checks ELF machines and LOAD alignment, compares JNI exports across
+all ABIs and profiles, matches each Apple binary to its dSYM by UUID and
+rejects unresolved SDL imports. All packages must agree on source revisions,
+build scripts and the four API hashes. SDK versions must match per platform.
+The binding check requires the generated interface and libraries for both
+targets and matches Android ABI records against the API and static libraries.
+CI also compares all binding headers for each platform before sharing a ZIP.
+These checks do not run a mobile application.
 Keep the notices alongside the downloads. A consumer downloading individual
 SDKs needs the applicable notices as well.
 
@@ -298,13 +330,18 @@ SDKs needs the applicable notices as well.
 
 The local `release.json` and staged `mobile-release.json` use
 `libgodot-mobile-release/v1`. This replaces the draft
-`libgodot-release-assets/v1` inventory for 4.8. Use `archives` for the eight SDK
+`libgodot-release-assets/v1` inventory for 4.8. Use `archives` for the 18 SDK
 ZIPs and `SHA256SUMS` for the full staged directory, including the manifest,
 notices and provenance. The original build reports remain in `provenance.zip`.
 
-1. Select `variants["no-record"]` or `variants["with-recording"]` independently
-   for each platform. Both include playback. Read `mobile_profiles.android`
-   or `mobile_profiles.ios` from that variant. Only listed profiles are available.
+1. For standard `speed_trace`, select `variants["no-record"]` or
+   `variants["with-recording"]`. Each contains Android and iOS entries in
+   `mobile_profiles`. Each of the six additional rows is keyed by the full
+   profile ID and contains only its platform. For example,
+   `variants["android-gles-size-no-record"].mobile_profiles.android` has
+   `graphics="gles"` and `optimize="size"`. Look up the iOS row independently.
+   Use `manifest_sha256` on each profile to check
+   `<id>/artifacts-manifest.json` inside `provenance.zip`.
 2. Check `graphics`, `audio_input`, `optimize`, `lto` and the device `drivers`.
    On iOS, read `simulator_drivers` separately. Only the Simulator can list
    `opengl3_angle`. The profile ID identifies the full configuration.
@@ -326,10 +363,10 @@ import json
 from pathlib import Path
 
 index = json.loads(Path("mobile-release.json").read_text())
-for audio, variant in index["variants"].items():
+for variant in index["variants"].values():
     for platform, profile in variant["mobile_profiles"].items():
         name = profile["archive"]
-        print(platform, audio, profile["id"], profile["drivers"], profile.get("simulator_drivers", []))
+        print(platform, profile["id"], profile["drivers"], profile.get("simulator_drivers", []))
         target = variant["maven_version"] if platform == "android" else profile["xcframework"]
         print(name, index["archives"][name]["sha256"], target)
 PYTHON
@@ -364,7 +401,8 @@ build inputs, without a guarantee of byte-identical rebuilds. The published
 The local release script and manual **LibGodot 4.8 Builds** workflow use the
 same [profile definitions](../tools/mobile_profile.py). Pushes and pull
 requests build the local defaults below. The manual form selects `angle` and
-`both` by default. Use `--both` for both audio variants locally.
+`both` by default. Local `--both` always uses the fixed [release matrix](#release-matrix).
+Omit it to use the individual settings below.
 
 | Environment variable | Dispatch input | Local default | Other values |
 | --- | --- | --- | --- |

@@ -37,7 +37,7 @@ on:
         default: speed_trace
         options: [speed_trace, size]
       audio_variant:
-        description: Select both to also prepare a single set of release files
+        description: Select both for the full 10-package release matrix. Keep graphics, optimization and Simulator defaults for both.
         type: choice
         default: both
         options: [no-record, with-recording, both]
@@ -55,6 +55,7 @@ jobs:
     outputs:
       tag: ${{ steps.version.outputs.GODOT_PUBLISH_VERSION }}
       status: ${{ steps.version.outputs.GODOT_VERSION_STATUS }}
+      matrix: ${{ steps.version.outputs.matrix }}
     env:
       SCONS_VERSION: 4.10.1
       SCONS_CACHE: ${{ github.workspace }}/.scons_cache
@@ -166,17 +167,16 @@ jobs:
     needs: api
     strategy:
       fail-fast: false
-      matrix:
-        audio: ${{ fromJSON(inputs.audio_variant == 'both' && '["no-record","with-recording"]' || inputs.audio_variant == 'with-recording' && '["with-recording"]' || '["no-record"]') }}
+      matrix: ${{ fromJSON(needs.api.outputs.matrix) }}
     uses: ./.github/workflows/libgodot_48_profile.yml
     with:
       sdk_tag: ${{ needs.api.outputs.tag }}
       version_status: ${{ needs.api.outputs.status }}
+      platform: ${{ matrix.platform }}
       audio_variant: ${{ matrix.audio }}
-      android_graphics: ${{ inputs.android_graphics || 'standard' }}
-      ios_graphics: ${{ inputs.ios_graphics || 'standard' }}
-      ios_simulator: ${{ inputs.ios_simulator || 'eagl' }}
-      optimization: ${{ inputs.optimization || 'speed_trace' }}
+      graphics: ${{ matrix.graphics }}
+      ios_simulator: ${{ matrix.simulator }}
+      optimization: ${{ matrix.optimize }}
 
   contract:
     needs: api
@@ -193,10 +193,6 @@ jobs:
     timeout-minutes: 30
     env:
       GODOT_PUBLISH_VERSION: ${{ needs.api.outputs.tag }}
-      LIBGODOT_ANDROID_GRAPHICS: ${{ inputs.android_graphics }}
-      LIBGODOT_IOS_GRAPHICS: ${{ inputs.ios_graphics }}
-      LIBGODOT_IOS_SIMULATOR: ${{ inputs.ios_simulator }}
-      LIBGODOT_OPTIMIZE: ${{ inputs.optimization }}
     steps:
       - uses: actions/checkout@v7
       - name: Check out the pinned engine and bindings
@@ -210,9 +206,9 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "ndk;$(python3 tools/engine_config.py)"
       - uses: actions/download-artifact@v8
         with:
-          pattern: 'libgodot-{android,ios-xcframeworks}-!(arm64-*|arm32-*)'
+          pattern: 'libgodot-{android,ios-xcframeworks}-{no-record,with-recording,gles-*,sim-angle-*,standard-size-*}'
           path: build/packages
-      - name: Verify both variants and stage release files
+      - name: Verify all ten packages and stage release files
         id: bundle
         run: |
           python3 -B tools/release_assets.py --ci build/packages build/assets

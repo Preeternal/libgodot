@@ -1,4 +1,4 @@
-"""Exercise manual upload staging without building native code."""
+"""Exercise local and Actions release staging without building native code."""
 
 import hashlib
 import io
@@ -10,8 +10,14 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
+import github_release
 import mobile_profile
 import release_assets as assets
+import release_set
+from release_matrix import RELEASE
+from release_version import FIRST_RC as BASE
+
+COMMIT = "a" * 40
 
 
 def archive(path, entries):
@@ -20,87 +26,115 @@ def archive(path, entries):
             output.writestr(name, value)
 
 
-def package_evidence():
-    android = mobile_profile.profile("android")
-    ios = mobile_profile.profile("ios")
-    return {
-        "tools": {"ndk": "29", "ios_sdk": "27.2", "simulator_sdk": "27.2"},
-        "android_renderer_evidence": {
-            abi: {
-                "drivers": android["drivers"],
-                "aar_library_sha256": hashlib.sha256(b"libgodot_android.so").hexdigest(),
-            }
-            for abi in assets.ABIS.values()
-        },
-        "renderer_evidence": {
-            "slices": [
-                {
-                    "identifier": target,
-                    "available_drivers": ios[key],
-                    "architecture": "arm64",
-                    "minimum_os": "15.0",
-                    "binary_sha256": hashlib.sha256(b"ios").hexdigest(),
-                }
-                for target, key in (("ios-arm64", "drivers"), ("ios-arm64-simulator", "simulator_drivers"))
-            ]
-        },
-    }
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def bindings(path, platform, *, header=b"api", api_hash=None):
+    entries = {}
+    if platform == "android":
+        for abi in assets.ABIS.values():
+            root = f"godot-cpp-android/{abi}"
+            entries[root + "/include/gdextension_interface.h"] = b"interface"
+            entries[root + "/include/api.hpp"] = header
+            entries[root + "/libgodot-cpp.a"] = b"cpp"
+            entries[root + "/abi-layout.json"] = json.dumps(
+                {"abi": abi, "library_sha256": sha(b"cpp"), "api_sha256": api_hash or sha(b"cpp-api")}
+            )
+    else:
+        for target in ("ios-arm64", "ios-arm64_x86_64-simulator"):
+            root = "libgodot-cpp.xcframework/" + target
+            entries[root + "/Headers/gdextension_interface.h"] = b"interface"
+            entries[root + "/Headers/api.hpp"] = header
+            entries[root + "/libgodot-cpp.a"] = b"cpp"
+    archive(path, entries)
 
 
 class ReleaseAssetsTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
-        self.dest = self.root / "assets"
+        self.root = Path(temp.name) / "packages"
+        self.dest = Path(temp.name) / "assets"
         self.dest.mkdir()
-        env = mock.patch.dict(os.environ, {"LIBGODOT_IOS_SIMULATOR": "angle"}, clear=True)
+        env = mock.patch.dict(os.environ, {"LIBGODOT_IOS_SIMULATOR": "eagl"}, clear=True)
         env.start()
         self.addCleanup(env.stop)
+        self.root.mkdir()
         for name in ("NOTICE", "NOTICE.toolchain"):
             (self.root / name).write_text(name)
         self.packages = {}
         self.aar = io.BytesIO()
-        libraries = {}
-        for variant in assets.VARIANTS:
-            os.environ["LIBGODOT_AUDIO_VARIANT"] = variant
-            android = "libgodot-android" + mobile_profile.suffix("android")
-            ios = "libgodot-ios-xcframeworks" + mobile_profile.suffix("ios")
-            for platform, name in (("android", android), ("ios", ios)):
-                directory = self.root / name
+        self.native = {
+            f"{abi}/{name}": name.encode()
+            for abi in assets.ABIS.values()
+            for name in ("libgodot_android.so", "libc++_shared.so")
+        }
+        archive(self.aar, {"jni/" + k: v for k, v in self.native.items()})
+        for build in RELEASE:
+            with build.select(BASE):
+                platform = build.platform
+                suffix = mobile_profile.suffix(platform)
+                directory = self.root / (release_set.CI_PREFIX[platform] + suffix)
                 directory.mkdir()
-                (directory / "artifacts-manifest.json").write_text("{}")
-                self.packages[directory] = {
-                    "version": {"version_major": 4, "version_minor": 8, "version_patch": 0, "version_status": "rc.1"},
-                    "revisions": {},
+                config = mobile_profile.profile(platform)
+                manifest = {
+                    "version": {
+                        "version_major": 4,
+                        "version_minor": 8,
+                        "version_patch": 0,
+                        "version_status": BASE.split(".", 3)[3],
+                    },
+                    "revisions": {"libgodot": COMMIT},
                     "run": {},
                     "build_scripts_sha256": {},
-                    "contract_sha256": {},
-                    "maven_version": mobile_profile.maven_version("4.8.0.rc.1"),
-                    "mobile_profiles": {platform: mobile_profile.profile(platform)},
-                    "files": {},
-                    **package_evidence(),
+                    "contract_sha256": {
+                        "gdextension_interface.h": sha(b"interface"),
+                        "godotcpp_extension_api.json": sha(b"cpp-api"),
+                    },
+                    "mobile_profiles": {platform: config},
+                    "tools": {"ndk": "29", "ios_sdk": "27.2", "simulator_sdk": "27.2"},
                 }
-            a = self.root / android
-            i = self.root / ios
-            (a / (android + ".zip")).write_bytes(b"maven")
-            entries = {}
-            for target in ("ios-arm64", "ios-arm64-simulator"):
-                prefix = f"libgodot.xcframework/{target}/"
-                entries[prefix + "libgodot.framework/libgodot"] = b"ios"
-                entries[prefix + "dSYMs/libgodot.framework.dSYM/Contents/Resources/DWARF/libgodot"] = b"debug"
-            archive(i / ("libgodot" + mobile_profile.suffix("ios") + ".xcframework.zip"), entries)
-            for path in (a / "godot-cpp-android.zip", i / "libgodot-cpp.xcframework.zip"):
-                archive(path, {"sdk/libgodot-cpp.a": b"cpp", "sdk/api.h": b"api"})
-            for arch, abi in assets.ABIS.items():
-                files = {f"{abi}/{name}": name.encode() for name in ("libgodot_android.so", "libc++_shared.so")}
-                libraries.update({"jni/" + name: data for name, data in files.items()})
-                archive(a / (arch + "-native-symbols.zip"), files)
-        archive(self.aar, libraries)
+                bindings(directory / release_set.BINDINGS[platform], platform)
+                if platform == "android":
+                    manifest["maven_version"] = mobile_profile.maven_version(BASE)
+                    manifest["android_renderer_evidence"] = {
+                        abi: {"drivers": config["drivers"], "aar_library_sha256": sha(b"libgodot_android.so")}
+                        for abi in assets.ABIS.values()
+                    }
+                    (directory / (directory.name + ".zip")).write_bytes(config["id"].encode())
+                    for arch, abi in assets.ABIS.items():
+                        archive(
+                            directory / (arch + "-native-symbols.zip"),
+                            {n: v for n, v in self.native.items() if n.startswith(abi + "/")},
+                        )
+                else:
+                    entries = {}
+                    slices = []
+                    for target, key in (("ios-arm64", "drivers"), ("ios-arm64-simulator", "simulator_drivers")):
+                        prefix = f"libgodot.xcframework/{target}/"
+                        entries[prefix + "libgodot.framework/libgodot"] = b"ios"
+                        entries[prefix + "dSYMs/libgodot.framework.dSYM/Contents/Resources/DWARF/libgodot"] = b"debug"
+                        slices.append(
+                            {
+                                "identifier": target,
+                                "available_drivers": config[key],
+                                "architecture": "arm64",
+                                "minimum_os": "15.0",
+                                "binary_sha256": sha(b"ios"),
+                            }
+                        )
+                    manifest["renderer_evidence"] = {"slices": slices}
+                    archive(directory / ("libgodot" + suffix + ".xcframework.zip"), entries)
+                manifest["files"] = assets.artifacts.inventory(directory)
+                (directory / "artifacts-manifest.json").write_text(json.dumps(manifest))
+                self.packages[directory] = manifest
 
     def native_tool(self, args, **kwargs):
         if args[1] == "--uuid":
             return "UUID: 11111111-1111-1111-1111-111111111111 (arm64)"
+        if args[1] == "-lW":
+            return "LOAD 0x0 0x4000"
         if args[1] == "-h":
             return "Machine: " + ("AArch64" if args[-1].parent.name == "arm64-v8a" else "ARM")
         if args[1] == "-g":
@@ -110,23 +144,31 @@ class ReleaseAssetsTest(unittest.TestCase):
             "003 T Java_org_godotengine_godot_GodotLib_initialize\n"
         )
 
-    def collect(self):
+    def collect(self, ci=True):
         with (
-            mock.patch.object(assets.artifacts, "verify", side_effect=lambda d, s: self.packages[d]),
+            mock.patch.object(release_set, "verify", side_effect=self.verify),
             mock.patch.object(assets, "maven_aar", return_value=self.aar.getvalue()),
             mock.patch.object(assets.subprocess, "check_output", side_effect=self.native_tool),
             mock.patch.object(assets, "build_id", side_effect=lambda tool, p: p.read_bytes()),
         ):
-            assets.collect(self.root, self.dest, "4.8.0.rc.1", self.root)
+            assets.collect(self.root, self.dest, BASE, self.root, ci=ci)
+        sums = assets.artifacts.digest(self.dest / "SHA256SUMS")
+        files = github_release.verify_bundle(self.dest, BASE, COMMIT, sums)
+        self.assertEqual(len(files), 22)
 
-    def test_four_packages_produce_eight_archives_and_sidecars(self):
+    def verify(self, directory, stage):
+        manifest = self.packages[directory]
+        self.assertEqual(manifest["mobile_profiles"], assets.artifacts.profiles(stage))
+        return manifest
+
+    def test_ten_packages_produce_eighteen_archives_and_sidecars(self):
         self.collect()
         index = json.loads((self.dest / "mobile-release.json").read_text())
-        self.assertEqual(index["tag"], "4.8.0.rc.1")
+        self.assertEqual(index["tag"], BASE)
         self.assertEqual(index["schema"], "libgodot-mobile-release/v1")
-        self.assertEqual(len(index["archives"]), 8)
-        self.assertEqual(len(list(self.dest.iterdir())), 12)
-        self.assertEqual(index["variants"]["with-recording"]["maven_version"], "4.8.0.rc.1-with-recording")
+        self.assertEqual(len(index["archives"]), 18)
+        self.assertEqual(len(list(self.dest.iterdir())), 22)
+        self.assertEqual(index["variants"]["with-recording"]["maven_version"], BASE + "-with-recording")
         text = (self.dest / "THIRD_PARTY_NOTICES.txt").read_text()
         self.assertIn("xxHash Library", text)
         self.assertIn((Path(__file__).with_name("LICENSE")).read_text(), text)
@@ -134,15 +176,15 @@ class ReleaseAssetsTest(unittest.TestCase):
         for line in (self.dest / "SHA256SUMS").read_text().splitlines():
             digest, name = line.split("  ")
             self.assertEqual(assets.artifacts.digest(self.dest / name), digest)
-        for variant in assets.VARIANTS:
-            with zipfile.ZipFile(self.dest / f"libgodot-android-{variant}-native-symbols.zip") as symbols:
-                self.assertEqual(len(symbols.namelist()), 4)
-            profiles = index["variants"][variant]["mobile_profiles"]
-            self.assertEqual(profiles["ios"]["archive"], f"libgodot-sim-angle-{variant}.xcframework.zip")
-            self.assertEqual(profiles["ios"]["simulator_drivers"], ["opengl3", "opengl3_angle"])
-            self.assertEqual(profiles["android"]["archive"], f"libgodot-android-{variant}.zip")
+        with zipfile.ZipFile(self.dest / "provenance.zip") as evidence:
+            self.assertEqual(len(evidence.namelist()), 10)
+        for row in index["variants"].values():
+            profiles = row["mobile_profiles"]
             for profile in profiles.values():
-                self.assertEqual(profile["audio_input"], variant == "with-recording")
+                variant = "with-recording" if profile["audio_input"] else "no-record"
+                if "symbols" in profile:
+                    with zipfile.ZipFile(self.dest / profile["symbols"]) as symbols:
+                        self.assertEqual(set(symbols.namelist()), set(self.native))
                 for key in ("archive", "bindings", "symbols"):
                     if key in profile:
                         name = profile[key]
@@ -170,20 +212,19 @@ class ReleaseAssetsTest(unittest.TestCase):
             self.collect()
 
     def test_wrong_maven_version_rejected(self):
-        self.packages[self.root / "libgodot-android-with-recording"]["maven_version"] = "4.8.0.rc.1"
+        self.packages[self.root / "libgodot-android-with-recording"]["maven_version"] = BASE
         with self.assertRaisesRegex(ValueError, "Maven coordinate"):
             self.collect()
 
     def test_mismatched_dsym_rejected(self):
+        tool = self.native_tool
+
+        def mismatch(args, **kwargs):
+            result = tool(args, **kwargs)
+            return result.replace("1", "2") if args[1] == "--uuid" and "DWARF" in str(args[-1]) else result
+
         with (
-            mock.patch.object(
-                self,
-                "native_tool",
-                side_effect=[
-                    "UUID: 11111111-1111-1111-1111-111111111111 (arm64)",
-                    "UUID: 22222222-2222-2222-2222-222222222222 (arm64)",
-                ],
-            ),
+            mock.patch.object(self, "native_tool", side_effect=mismatch),
             self.assertRaisesRegex(ValueError, "dSYM UUID mismatch"),
         ):
             self.collect()
@@ -195,6 +236,37 @@ class ReleaseAssetsTest(unittest.TestCase):
             return " U _SDL_IsTablet" if args[1] == "-g" else tool(args, **kwargs)
 
         with mock.patch.object(self, "native_tool", side_effect=unresolved), self.assertRaisesRegex(ValueError, "SDL"):
+            self.collect()
+
+    def test_under_aligned_arm64_rejected(self):
+        tool = self.native_tool
+
+        def bad_alignment(args, **kwargs):
+            return "LOAD 0x0 0x1000" if args[1] == "-lW" else tool(args, **kwargs)
+
+        with (
+            mock.patch.object(self, "native_tool", side_effect=bad_alignment),
+            self.assertRaisesRegex(ValueError, "16 KiB"),
+        ):
+            self.collect()
+
+    def test_jni_mismatch_across_profiles_rejected(self):
+        tool = self.native_tool
+        calls = 0
+
+        def different(args, **kwargs):
+            nonlocal calls
+            result = tool(args, **kwargs)
+            if args[1] == "-D":
+                calls += 1
+                if calls > 2:
+                    result += "004 T Java_extra\n"
+            return result
+
+        with (
+            mock.patch.object(self, "native_tool", side_effect=different),
+            self.assertRaisesRegex(ValueError, "across Android"),
+        ):
             self.collect()
 
     def test_jni_mismatch_rejected(self):
@@ -224,14 +296,13 @@ class ReleaseAssetsTest(unittest.TestCase):
             self.collect()
 
     def test_mixed_contract_rejected(self):
-        self.packages[self.root / "libgodot-android-with-recording"]["contract_sha256"] = {"wrong": "input"}
+        self.packages[self.root / "libgodot-android-gles-size-with-recording"]["contract_sha256"] = {"wrong": "input"}
         with self.assertRaisesRegex(ValueError, "contract_sha256"):
             self.collect()
 
     def test_incompatible_bindings_rejected(self):
-        archive(
-            self.root / "libgodot-android-with-recording/godot-cpp-android.zip",
-            {"sdk/api.h": b"wrong", "sdk/libgodot-cpp.a": b"cpp"},
+        bindings(
+            self.root / "libgodot-android-gles-size-with-recording/godot-cpp-android.zip", "android", header=b"wrong"
         )
         with self.assertRaisesRegex(ValueError, "headers differ"):
             self.collect()
@@ -249,9 +320,60 @@ class ReleaseAssetsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Empty notice"):
             self.collect()
 
-    def test_eagl_excludes_simulator_addendum(self):
-        os.environ["LIBGODOT_IOS_SIMULATOR"] = "eagl"
-        self.assertNotIn("xxHash Library", assets.notices(self.root))
+    def test_wrong_binding_abi_rejected(self):
+        bindings(self.root / "libgodot-android-gles-size-no-record/godot-cpp-android.zip", "android", api_hash="wrong")
+        with self.assertRaisesRegex(ValueError, "Binding ABI"):
+            self.collect()
+
+    def test_stale_archive_rejected(self):
+        directory = self.root / "libgodot-android-gles-speed_trace-no-record"
+        (directory / (directory.name + ".zip")).write_bytes(b"changed after verification")
+        with self.assertRaisesRegex(ValueError, "Staged ZIP"):
+            self.collect()
+
+    def test_missing_archive_rejected(self):
+        manifest = self.packages[self.root / "libgodot-ios-xcframeworks-standard-size-sim-angle-no-record"]
+        manifest["files"].pop("libgodot-standard-size-sim-angle-no-record.xcframework.zip")
+        with self.assertRaisesRegex(ValueError, "archives"):
+            self.collect()
+
+    def test_mixed_sdk_rejected(self):
+        manifest = self.packages[self.root / "libgodot-ios-xcframeworks-standard-size-sim-angle-with-recording"]
+        manifest["tools"]["simulator_sdk"] = "different"
+        with self.assertRaisesRegex(ValueError, "simulator_sdk"):
+            self.collect()
+
+    def test_local_set_with_one_shared_sdk_per_platform(self):
+        (self.root / "inputs").mkdir()
+        for build in RELEASE:
+            with build.select(BASE):
+                suffix = mobile_profile.suffix(build.platform)
+            source = self.root / (release_set.CI_PREFIX[build.platform] + suffix)
+            directory = source.rename(self.root / "inputs" / (build.platform + suffix))
+            manifest = self.packages.pop(source)
+            if not build.shared_bindings:
+                (directory / release_set.BINDINGS[build.platform]).unlink()
+            if build.platform == "android":
+                for arch in assets.ABIS:
+                    (directory / f"{arch}-native-symbols.zip").unlink()
+                archive(directory / f"libgodot-android{suffix}-native-symbols.zip", self.native)
+            manifest["files"] = assets.artifacts.inventory(directory)
+            (directory / "artifacts-manifest.json").write_text(json.dumps(manifest))
+            self.packages[directory] = manifest
+            exposed = self.root / build.audio
+            exposed.mkdir(exist_ok=True)
+            for path in directory.glob("*.zip"):
+                (exposed / path.name).hardlink_to(path)
+        with mock.patch.object(release_set, "verify", side_effect=self.verify):
+            index = release_set.release_index(self.root, BASE)
+            (self.root / "release.json").write_text(json.dumps(index))
+            self.collect(ci=False)
+            self.assertEqual(index, json.loads((self.dest / "mobile-release.json").read_text()))
+            stale = self.root / "with-recording/libgodot-android-gles-size-with-recording.zip"
+            stale.unlink()
+            stale.write_bytes(b"wrong")
+            with self.assertRaisesRegex(ValueError, "Local archive"):
+                release_set.release_index(self.root, BASE)
 
 
 if __name__ == "__main__":

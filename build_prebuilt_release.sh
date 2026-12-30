@@ -33,8 +33,20 @@ fi
 # Isolate each derived Maven coordinate and the cleanup of each staging directory.
 build_variant() (
     export LIBGODOT_AUDIO_VARIANT="$1"
+    bindings=1
+    if [[ "$both" == 1 ]]; then
+        platform="$2"
+        export LIBGODOT_OPTIMIZE="$4" LIBGODOT_IOS_SIMULATOR="$5"
+        if [[ "$platform" == android ]]; then
+            export LIBGODOT_ANDROID_GRAPHICS="$3"
+        else
+            export LIBGODOT_IOS_GRAPHICS="$3"
+        fi
+        bindings="$6"
+    fi
     python3 tools/mobile_profile.py plan "$platform"
     dest="$root"
+    if [[ "$both" == 1 ]]; then dest+="/inputs"; fi
     flags="template_release production=yes disable_path_overrides=no swappy=no accesskit=yes"
     if [[ "$LIBGODOT_AUDIO_VARIANT" == no-record ]]; then flags+=" audio_input=no"; else flags+=" audio_input=yes"; fi
     if [[ "$platform" != ios ]]; then
@@ -52,12 +64,15 @@ build_variant() (
         ios) profile=ios-local; dest+="/ios$ios_suffix" ;;
         all)
             profile=android-ios-local
-            if [[ "$both" == 1 || ( "$android_suffix" == "-$LIBGODOT_AUDIO_VARIANT" && "$ios_suffix" == "$android_suffix" ) ]]; then
+            if [[ "$android_suffix" == "-$LIBGODOT_AUDIO_VARIANT" && "$ios_suffix" == "$android_suffix" ]]; then
                 dest+="/$LIBGODOT_AUDIO_VARIANT"
             else
                 dest+="/android$android_suffix-ios$ios_suffix"
             fi ;;
     esac
+    if [[ "$both" == 1 && -n "${SCONS_CACHE:-}" ]]; then
+        export SCONS_CACHE="$SCONS_CACHE/${dest##*/}"
+    fi
     echo "$flags"
     echo "Destination: $dest"
     if [[ "$plan" == 1 ]]; then exit 0; fi
@@ -72,7 +87,7 @@ build_variant() (
         python3 tools/package_android.py "$maven"
         python3 tools/check_android_renderers.py "$maven" --manifest "$stage/android-renderers.json"
         cp godot/bin/android-template-release-native-symbols.zip "$stage/libgodot-android$android_suffix-native-symbols.zip"
-        if [[ "$both" == 0 || "$LIBGODOT_AUDIO_VARIANT" == no-record ]]; then
+        if [[ "$bindings" == 1 ]]; then
             ./build_godotcpp_android.sh --target template_release
             (cd build/godot-cpp-android/release && zip -qr "$stage/godot-cpp-android.zip" godot-cpp-android)
         fi
@@ -87,7 +102,7 @@ build_variant() (
         ./build_libgodot_xcframework.sh --target template_release
         (cd build/libgodot/release && zip -qr "$stage/libgodot$ios_suffix.xcframework.zip" libgodot.xcframework)
         cp build/libgodot/release/renderer-slices.json "$stage/"
-        if [[ "$both" == 0 || "$LIBGODOT_AUDIO_VARIANT" == no-record ]]; then
+        if [[ "$bindings" == 1 ]]; then
             ./build_godotcpp_xcframework.sh --target template_release
             (cd build/godot-cpp/release && zip -qr "$stage/libgodot-cpp.xcframework.zip" libgodot-cpp.xcframework)
         fi
@@ -102,6 +117,11 @@ build_variant() (
     if [[ -d "$dest" ]]; then mv "$dest" "$stage.previous"; fi
     mv "$stage" "$dest"
     if [[ -d "$stage.previous" ]]; then rm -rf "$stage.previous"; fi
+    if [[ "$both" == 1 ]]; then
+        # Keep each input independently verifiable and expose flat ZIP names to consumers.
+        mkdir -p "$root/$LIBGODOT_AUDIO_VARIANT"
+        ln -f "$dest"/*.zip "$root/$LIBGODOT_AUDIO_VARIANT/"
+    fi
     echo "Verified SDK: $dest"
 )
 
@@ -130,8 +150,10 @@ if [[ "$plan" == 0 ]]; then
     cmp libgodot_framework/libgodot/gdextension_interface.h build/gdextension/gdextension_interface.h
 fi
 if [[ "$both" == 1 ]]; then
-    build_variant no-record
-    build_variant with-recording
+    matrix=$(python3 -B tools/release_matrix.py)
+    while read -r target graphics optimize audio simulator shared; do
+        build_variant "$audio" "$target" "$graphics" "$optimize" "$simulator" "$shared" </dev/null
+    done <<< "$matrix"
     if [[ "$plan" == 0 ]]; then python3 tools/release_set.py "$root"; fi
 else
     build_variant "$LIBGODOT_AUDIO_VARIANT"

@@ -1,33 +1,66 @@
-#!/usr/bin/env python3
 """Generate/verify the complete uploaded file inventory and build provenance."""
 
 import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
+from pathlib import Path
 
 import check_no_record as audio
-from engine_config import ndk_version
 import mobile_profile
-
+from engine_config import ndk_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-CONTRACT = ("extension_api.json", "godotcpp_extension_api.json", "gdextension_interface.h", "gdextension_interface.json")
-SCRIPTS = ("build_libgodot.sh", "build_libgodot_xcframework.sh", "build_godotcpp_android.sh",
-           "build_godotcpp_xcframework.sh", "build_prebuilt_release.sh", "tools/package_android.py",
-           "tools/mobile_profile.py", "tools/ios_angle.py", "tools/angle_thread_name.cpp",
-           "tools/check_android_renderers.py", "tools/check_elf_alignment.py",
-           "tools/prebuilt.init.gradle", "tools/prepare_godotcpp_api.py",
-           "tools/check_android_cpp_abi.py", "tools/check_ios_renderers.py", "tools/check_no_record.py",
-           "tools/artifact_manifest.py", "tools/engine_config.py", "tools/stage_public_headers.py",
-           "tools/release_set.py", "tools/release_version.py")
-STAGES = ("host", "macos", "contract", "ios-device", "ios-simulator", "ios-packages", "ios-local",
-          "android-arm64", "android-arm32", "android-package", "android-local", "android-ios-local")
+CONTRACT = (
+    "extension_api.json",
+    "godotcpp_extension_api.json",
+    "gdextension_interface.h",
+    "gdextension_interface.json",
+)
+SCRIPTS = (
+    "build_libgodot.sh",
+    "build_libgodot_xcframework.sh",
+    "build_godotcpp_android.sh",
+    "build_godotcpp_xcframework.sh",
+    "build_prebuilt_release.sh",
+    "tools/package_android.py",
+    "tools/mobile_profile.py",
+    "tools/ios_angle.py",
+    "tools/angle_thread_name.cpp",
+    "tools/check_android_renderers.py",
+    "tools/check_elf_alignment.py",
+    "tools/prebuilt.init.gradle",
+    "tools/prepare_godotcpp_api.py",
+    "tools/check_android_cpp_abi.py",
+    "tools/check_ios_renderers.py",
+    "tools/check_no_record.py",
+    "tools/artifact_manifest.py",
+    "tools/engine_config.py",
+    "tools/stage_public_headers.py",
+    "tools/release_set.py",
+    "tools/release_matrix.py",
+    "tools/release_assets.py",
+    "tools/release_version.py",
+    "tools/github_release.py",
+)
+STAGES = (
+    "host",
+    "macos",
+    "contract",
+    "ios-device",
+    "ios-simulator",
+    "ios-packages",
+    "ios-local",
+    "android-arm64",
+    "android-arm32",
+    "android-package",
+    "android-local",
+    "android-ios-local",
+)
 
 
 def command(*args: str, cwd: Path = ROOT) -> str:
