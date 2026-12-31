@@ -203,6 +203,10 @@ jobs:
             -isystem build/gdextension \
             samples/cpp_sample/src/main.cpp
 
+      - name: Verify godot-cpp interface teardown and recovery
+        working-directory: godot-cpp
+        run: bash test/run-binding-lifecycle.sh bin/libgodot-cpp.macos.template_debug.arm64.a gen/include ../build/gdextension
+
       - name: Compile and run C ABI failure cleanup and recreate smoke
         timeout-minutes: 5
         shell: bash

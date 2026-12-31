@@ -15,12 +15,6 @@ DEPRECATED = {
     "string_new_with_utf8_chars_and_len", "string_new_with_utf16_chars_and_len",
 }
 
-# Known omissions in ace561a. Remove with the matching binding update.
-NOT_RESET = {
-    "print_error", "object_get_script_instance", "object_set_script_instance",
-    "editor_register_get_classes_used_callback", "register_main_loop_callbacks",
-}
-
 
 class GDExtensionTest(unittest.TestCase):
     def test_pinned_loader(self):
@@ -36,5 +30,4 @@ class GDExtensionTest(unittest.TestCase):
         self.assertEqual(declared, loaded | {"get_proc_address"})
         self.assertEqual(loaded - functions.keys(), set())
         self.assertEqual({name for name in loaded if "deprecated" in functions[name]}, DEPRECATED)
-        self.assertEqual(reset - loaded, set())
-        self.assertEqual(loaded - reset, NOT_RESET)
+        self.assertEqual(reset, loaded)

@@ -44,7 +44,9 @@ from other workflows or repositories are not reused automatically.
 Before building the editor, run the same loader check as the Linux job with
 `python3 -B -m unittest discover -s tools -p 'test_gdextension.py' -v`.
 It compares godot-cpp lookups and resets with the pinned interface JSON and
-flags changes to known deprecated calls or missing resets. Mobile profiles
+rejects new deprecated dependencies and any missing reset. The macOS contract
+also runs the binding lifecycle test against two simulated function tables
+with the generated SDK headers and checks recovery after partial loads. Mobile profiles
 explicitly enable compatibility code because godot-cpp still loads
 `mem_alloc`. This source check cannot verify runtime function addresses.
 

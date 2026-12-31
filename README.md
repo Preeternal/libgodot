@@ -36,8 +36,8 @@ git submodule status godot godot-cpp
 
 The [Godot](godot) and [godot-cpp](godot-cpp) submodule entries pin the exact
 revisions for each SDK commit. Run `git ls-tree HEAD godot godot-cpp` to see
-both pins. The 4.8 branch uses Migeran’s `ace561a285` for binding teardown
-between engine instances.
+both pins. The 4.8 branch uses a fork of Migeran’s bindings that resets the
+interface after failed loads and between engine instances.
 The build generates bindings from the pinned engine’s API.
 Existing clones can pick up the new remote with `git submodule sync -- godot-cpp`
 before updating submodules.
