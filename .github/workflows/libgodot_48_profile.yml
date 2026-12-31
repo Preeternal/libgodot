@@ -9,10 +9,10 @@ on:
       version_status:
         type: string
         required: true
-      android_graphics:
+      platform:
         type: string
         required: true
-      ios_graphics:
+      graphics:
         type: string
         required: true
       ios_simulator:
@@ -32,8 +32,8 @@ env:
   SCONS_VERSION: 4.10.1
   SCONS_CACHE: ${{ github.workspace }}/.scons_cache
   PYTHONHASHSEED: '0'
-  LIBGODOT_ANDROID_GRAPHICS: ${{ inputs.android_graphics || 'standard' }}
-  LIBGODOT_IOS_GRAPHICS: ${{ inputs.ios_graphics || 'standard' }}
+  LIBGODOT_ANDROID_GRAPHICS: ${{ inputs.platform == 'android' && inputs.graphics || 'standard' }}
+  LIBGODOT_IOS_GRAPHICS: ${{ inputs.platform == 'ios' && inputs.graphics || 'standard' }}
   LIBGODOT_IOS_SIMULATOR: ${{ inputs.ios_simulator || 'eagl' }}
   LIBGODOT_OPTIMIZE: ${{ inputs.optimization || 'speed_trace' }}
   LIBGODOT_AUDIO_VARIANT: ${{ inputs.audio_variant || 'no-record' }}
@@ -43,6 +43,7 @@ env:
 
 jobs:
   android-native:
+    if: inputs.platform == 'android'
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -258,6 +259,7 @@ jobs:
           if-no-files-found: warn
 
   ios-native:
+    if: inputs.platform == 'ios'
     name: ${{ matrix.name }}
     runs-on: macos-26
     timeout-minutes: 120
