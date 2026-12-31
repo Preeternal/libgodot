@@ -40,6 +40,8 @@ class MobileProfileTest(unittest.TestCase):
                     suffixes.add(suffix(platform))
                     self.assertEqual(selected["audio_input"], audio == "with-recording")
                     args = dict(arg.split("=") for arg in flags(platform).split())
+                    self.assertEqual(args["deprecated"], "yes")
+                    self.assertIn("deprecated=yes", flags(platform, release=False).split())
                     self.assertEqual(args["optimize"], optimize)
                     self.assertEqual(args["opengl3"], "no" if graphics == modern else "yes")
                     self.assertEqual(args[modern], "no" if graphics == "gles" else "yes")
@@ -52,6 +54,7 @@ class MobileProfileTest(unittest.TestCase):
                         self.assertEqual(args["lto"], "full")
                         self.assertEqual(args["vulkan"], "no")
                         self.assertIn("opengl3=yes vulkan=no metal=no", flags("ios", True))
+                        self.assertIn("deprecated=yes", flags("ios", True).split())
                         self.assertIn("optimize=" + optimize, flags("ios", True))
                         self.assertEqual(
                             maven_version(BASE),

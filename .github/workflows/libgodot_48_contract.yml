@@ -204,6 +204,7 @@ jobs:
             samples/cpp_sample/src/main.cpp
 
       - name: Compile and run C ABI failure cleanup and recreate smoke
+        timeout-minutes: 5
         shell: bash
         run: |
           set -euo pipefail
@@ -214,6 +215,7 @@ jobs:
           cp build/public-headers/gdextension_interface.h build/lifecycle-headers/core/extension/
           clang++ -arch arm64 -std=c++17 -Wall -Wextra -Werror \
             -Ibuild/lifecycle-headers godot/tests/libgodot/lifecycle_host.cc -o build/lifecycle_host
+          : > lifecycle.log
           for scenario in reject unstarted stop destroy recreate recover; do
             build/lifecycle_host \
               "$GITHUB_WORKSPACE/ci-input/macos/libgodot.macos.template_debug.arm64.dylib" \
@@ -222,6 +224,11 @@ jobs:
           done
           ci-input/macos/godot-editor --headless \
             --path godot/tests/libgodot/project --quit-after 1 2>&1 | tee dns-shutdown.log
+          # Some shutdown diagnostics are emitted after the host has reported success.
+          if grep -E 'ObjectDB .*leaked at exit|SCRIPT ERROR:' lifecycle.log dns-shutdown.log; then
+            echo "::error::Lifecycle checks reported leaked objects or a script failure."
+            exit 1
+          fi
 
       - name: Verify generated contract identity
         shell: bash

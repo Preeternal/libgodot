@@ -41,6 +41,13 @@ from other workflows or repositories are not reused automatically.
 
 ## Validation
 
+Before building the editor, run the same loader check as the Linux job with
+`python3 -B -m unittest discover -s tools -p 'test_gdextension.py' -v`.
+It compares godot-cpp lookups and resets with the pinned interface JSON and
+flags changes to known deprecated calls or missing resets. Mobile profiles
+explicitly enable compatibility code because godot-cpp still loads
+`mem_alloc`. This source check cannot verify runtime function addresses.
+
 - Android architecture, public exports and ELF LOAD alignment: at least 16 KiB
   for ARM64 and 4 KiB for ARM32.
 - Per-ABI godot-cpp headers and builtin storage sizes, checked against the API
@@ -83,7 +90,10 @@ dual-provider Simulator slice uses GLAD and checks the Apple loader, ANGLE
 window type, EGL entry table, Metal renderer and private symbol boundary. Metal requires defined Metal
 driver methods. System framework dependencies alone cannot identify a driver. The macOS lifecycle host runs each scenario
 in a separate process and checks its own success marker (`reject`, `unstarted`,
-`stop`, `destroy`, `recreate`, `recover`).
+`stop`, `destroy`, `recreate`, `recover`). The contract job also fails on
+ObjectDB leak warnings or script errors in the host and headless shutdown logs.
+The host and its test scene come from the pinned Godot commit. Check that
+revision when interpreting the contents of `lifecycle.log`.
 
 GPU rendering, input and lifecycle behavior must also be tested in consumer
 applications on the relevant devices and renderers. Compilation and package

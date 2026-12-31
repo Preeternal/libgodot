@@ -64,6 +64,8 @@ def flags(platform, simulator=False, release=True):
         args.append("rendering_device=no")
     if release:
         args.extend(f"{key}={config[key]}" for key in ("optimize", "lto"))
+    # The pinned godot-cpp loader still requires mem_alloc and other legacy entry points.
+    args.append("deprecated=yes")
     return " ".join(args)
 
 
