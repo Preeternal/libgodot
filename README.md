@@ -71,6 +71,11 @@ The examples assume a macOS host with Python 3.14+, SCons and Xcode. Android bui
 also require the Android SDK and NDK. See the [profile workflow](.github/workflows/libgodot_48_profile.yml)
 for the toolchain setup.
 
+On Apple Silicon the host editor uses Metal and OpenGL Compatibility without
+Vulkan or ANGLE. Run `./build_libgodot.sh --no-target --host-release` to refresh
+`build/godot`. SCons checks existing arm64 editor binaries for changed build
+options. Use `--no-host` to skip the editor when reusing a generated API.
+
 Generate the API once, then run the command for your target.
 
 ```sh

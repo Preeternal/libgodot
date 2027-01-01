@@ -17,6 +17,8 @@ host_target="editor"
 target="editor"
 target_arch=""
 host_build_options=""
+# Compatibility probes Vulkan before Metal, even without a Vulkan loader.
+macos_arm64_editor_options="vulkan=no metal=yes opengl3=yes angle=no"
 target_build_options=""
 lib_suffix="so"
 host_debug=1
@@ -41,7 +43,11 @@ case "$host_system" in
         cpus="$(sysctl -n hw.logicalcpu)"
         target_platform="macos"
         lib_suffix="dylib"
-        host_build_options="use_volk=yes angle=no"
+        if [[ "$host_arch" == arm64 ]]; then
+            host_build_options="arch=arm64 $macos_arm64_editor_options"
+        else
+            host_build_options="use_volk=yes angle=no"
+        fi
     ;;
     *)
         echo "System $host_system is unsupported"
@@ -138,6 +144,9 @@ if [[ "$target_platform" == ios || "$target_platform" == android ]]; then
     if [[ "$debug" == 1 || "$dev_build" == 1 ]]; then profile_args+=(--debug); fi
     mobile_flags=$(python3 "$BASE_DIR/tools/mobile_profile.py" "${profile_args[@]}")
     target_build_options="$target_build_options $mobile_flags"
+elif [[ "$target_platform" == macos && "${target_arch:-$host_arch}" == arm64 ]]; then
+    # The default target builds another editor and can overwrite the host binary.
+    target_build_options="$macos_arm64_editor_options"
 else
     target_build_options="$target_build_options opengl3=yes"
 fi
@@ -258,12 +267,15 @@ if [ "$build_host" -eq 0 ]; then
     fi
 fi
 
-if [ "$build_host" -eq 1 ] && { [ ! -x $host_godot ] || [ $force_host_rebuild -eq 1 ]; }
-then
-    rm -f $host_godot
-    cd $GODOT_DIR
+# A cached arm64 editor may still include Vulkan. Let SCons check its build flags.
+if [[ "$build_host" == 1 && ( ! -x "$host_godot" || "$force_host_rebuild" == 1 ||
+        "$host_platform.$host_arch" == macos.arm64 ) ]]; then
+    if [[ "$force_host_rebuild" == 1 ]]; then
+        rm -f "$host_godot"
+    fi
+    cd "$GODOT_DIR"
     scons p=$host_platform target=$host_target $host_build_options "cache_path=${SCONS_CACHE:-}"
-    cp -vf $host_godot $BUILD_DIR/godot
+    cp -vf "$host_godot" "$BUILD_DIR/godot"
 fi
 
 if [ $update_api -eq 1 ] || [ ! -f $BUILD_GDEXTENSION_DIR/extension_api.json ]

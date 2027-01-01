@@ -120,8 +120,13 @@ Non-default platform profiles appear before that suffix. For example, with
 standard graphics and speed_trace, download `libgodot-android-no-record` for
 the playback-only Maven ZIP, AAR, zipped C++ SDK and separate ABI symbols.
 
-The macOS editor uses Vulkan with Volk and Metal, so it does not require a
-MoltenVK SDK. `tools/engine_config.py` reads the pinned engine's NDK requirement
+The macOS arm64 editor uses Metal and OpenGL Compatibility. Disabling Vulkan
+keeps the editor's RenderingDevice probe on Metal even when Compatibility is
+active. The macOS contract checks the built editor's driver list in
+`editor-help.txt`. The separate macOS debug library still builds Vulkan with
+Volk and Metal. Intel Mac editors retain Vulkan with Volk and OpenGL.
+
+`tools/engine_config.py` reads the pinned engine's NDK requirement
 without importing its SCons modules.
 
 ## Artifact verification

@@ -86,6 +86,8 @@ jobs:
         run: |
           set -euo pipefail
           ./build_libgodot.sh --no-target --host-release --host-rebuild 2>&1 | tee "$RESULTS/editor.log"
+          build/godot --help > "$RESULTS/editor-help.txt"
+          grep -F '"macos" ("metal", "opengl3", "dummy")' "$RESULTS/editor-help.txt"
           cp build/godot "$RESULTS/godot-editor"
 
       - name: Build macOS library
@@ -114,7 +116,7 @@ jobs:
             --revision "$(git -C godot rev-parse HEAD)" --library "$library" \
             --symbols "$RESULTS/symbols.txt" --manifest "$RESULTS/manifest.json"
           flags='engine: platform=macos arch=arm64 target=template_debug library_type=shared_library disable_path_overrides=no dev_build=no debug_symbols=no vulkan=yes use_volk=yes metal=yes accesskit=yes angle=no'
-          python3 tools/artifact_manifest.py "$RESULTS" --profile macos --flags "$flags; macOS editor; shared Linux API"
+          python3 tools/artifact_manifest.py "$RESULTS" --profile macos --flags "$flags; macOS arm64 editor: vulkan=no metal=yes opengl3=yes angle=no; shared Linux API"
 
       - uses: actions/cache/save@v6
         if: always() && steps.cache.outputs.cache-hit != 'true'
