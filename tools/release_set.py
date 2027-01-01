@@ -110,7 +110,7 @@ def binding_headers(path, platform, contract):
 
 
 def add_build_metadata(index, profile, platform, manifest, sdks):
-    """Reconcile source, API and toolchain identities across all ten manifests."""
+    """Reconcile source, API and toolchain identities across all package manifests."""
     check_version(manifest["version"], index["tag"])
     for field in ("revisions", "version", "contract_sha256", "build_scripts_sha256"):
         if index.setdefault(field, manifest[field]) != manifest[field]:

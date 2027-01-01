@@ -109,6 +109,7 @@ class MobileProfileTest(unittest.TestCase):
             ("android", "gles", "speed_trace"),
             ("android", "gles", "size"),
             ("ios", "standard", "speed_trace"),
+            ("ios", "gles", "speed_trace"),
             ("ios", "standard", "size"),
         }
         env = {
@@ -121,9 +122,9 @@ class MobileProfileTest(unittest.TestCase):
             index = release_set.layout(BASE)
             self.assertEqual(dict(os.environ), env)
             builds = actions_matrix("both")["include"]
-            self.assertEqual(len(builds), 10)
-            self.assertEqual(len(index["variants"]), 8)
-            self.assertEqual(len(index["archives"]), 18)
+            self.assertEqual(len(builds), 12)
+            self.assertEqual(len(index["variants"]), 10)
+            self.assertEqual(len(index["archives"]), 20)
             for audio in ("no-record", "with-recording"):
                 selected = {(b["platform"], b["graphics"], b["optimize"]) for b in builds if b["audio"] == audio}
                 self.assertEqual(selected, expected)
@@ -152,6 +153,9 @@ class MobileProfileTest(unittest.TestCase):
                     else:
                         self.assertEqual(current["archive"], f"libgodot{suffix}-sim-angle-{audio}.xcframework.zip")
                         self.assertEqual(current["simulator_drivers"], ["opengl3", "opengl3_angle"])
+                        if graphics == "gles":
+                            self.assertEqual(current["drivers"], ["opengl3"])
+                            self.assertFalse(current["rendering_device"])
                         if not standard:
                             self.assertNotIn("maven_version", item)
                 single = actions_matrix(audio)["include"]
@@ -179,10 +183,11 @@ class MobileProfileTest(unittest.TestCase):
 
         result = plan("--both")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.count("Destination:"), 10)
+        self.assertEqual(result.stdout.count("Destination:"), 12)
         locations = {line for line in result.stdout.splitlines() if line.startswith("Destination:")}
-        self.assertEqual(len(locations), 10)
-        self.assertEqual(result.stdout.count("metal=no angle=yes"), 4)
+        self.assertEqual(len(locations), 12)
+        self.assertEqual(result.stdout.count("metal=no angle=yes"), 6)
+        self.assertEqual(result.stdout.count("metal=no angle=no rendering_device=no optimize=speed_trace"), 2)
         versions = {line for line in result.stdout.splitlines() if line.startswith("com.migeran")}
         self.assertEqual(len(versions), 6)
         for row in release_set.layout(BASE)["variants"].values():

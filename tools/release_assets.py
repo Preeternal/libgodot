@@ -192,7 +192,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path, help="Verified --both directory or downloaded Actions packages")
     parser.add_argument("output", type=Path, help="New directory for manual upload")
-    parser.add_argument("--ci", action="store_true", help="Verify the ten same-run Actions packages")
+    parser.add_argument("--ci", action="store_true", help="Verify all same-run Actions packages")
     args = parser.parse_args()
     version = ndk_version(ROOT / "godot")
     sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")

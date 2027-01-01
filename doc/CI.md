@@ -113,7 +113,7 @@ checks alone do not establish runtime compatibility.
 | libgodot-macos | ARM64 template_debug shared library, editor, generated contract, manifest and tools |
 | libgodot-ios-xcframeworks | Engine and godot-cpp XCFramework archives, engine dSYMs, renderer metadata, native input provenance and logs |
 | libgodot-contract | API/binding compilation and public C ABI lifecycle/recreate diagnostics |
-| libgodot-release-assets | 22 release files, available with `audio_variant=both` after all checks pass |
+| libgodot-release-assets | 24 release files, available with `audio_variant=both` after all checks pass |
 
 Only mobile native and package artifacts end in `-no-record` or `-with-recording`.
 Non-default platform profiles appear before that suffix. For example, with
@@ -187,10 +187,11 @@ each platform is `standard` with `speed_trace` and `no-record`.
 | Android | `gles` | GLES only | `speed_trace` | `libgodot-android-gles-speed_trace-<audio>.zip` |
 | Android | `gles-size` | GLES only | `size` | `libgodot-android-gles-size-<audio>.zip` |
 | iOS | `standard` | Metal + GLES | `speed_trace` | `libgodot-sim-angle-<audio>.xcframework.zip` |
+| iOS | `gles` | GLES only | `speed_trace` | `libgodot-gles-speed_trace-sim-angle-<audio>.xcframework.zip` |
 | iOS | `standard-size` | Metal + GLES | `size` | `libgodot-standard-size-sim-angle-<audio>.xcframework.zip` |
 
-Android includes ARM64 and ARM32. GLES-only builds disable RenderingDevice.
-Both iOS profiles include an arm64 iPhone slice and an arm64 Simulator slice
+Android includes ARM64 and ARM32. GLES-only device builds disable RenderingDevice.
+All iOS profiles include an arm64 iPhone slice and an arm64 Simulator slice
 with EAGL and ANGLE. Only the Simulator links ANGLE. The compiler settings are
 `speed_trace` (-O2) or `size` (-Os), with LTO off on Android and full LTO on iOS.
 The [single-build controls](#mobile-release-profiles) also support experiments
@@ -219,13 +220,13 @@ python3 tools/ios_angle.py --download
 python3 tools/release_set.py "build/prebuilt/sets/$(git rev-parse --short HEAD)" --verify
 ```
 
-The ten builds run sequentially under one lock, with separate engine cache
+The twelve builds run sequentially under one lock, with separate engine cache
 directories when `SCONS_CACHE` is set. Each package under `inputs/` keeps its
 manifest, four API files, reports and ZIPs. The script hard-links those ZIPs
 into `no-record/` or `with-recording/`. The two shared C++ SDKs are built once
 with the standard playback-only engines. Preserve the inputs for verification
 and staging. Consumers need only `release.json` and the selected relative paths.
-The [SDK manifest](#sdk-manifest) is written only after all 18 archives pass
+The [SDK manifest](#sdk-manifest) is written only after all 20 archives pass
 verification. Completed sets are preserved. Use a separate checkout to build
 another set for the same commit.
 
@@ -246,8 +247,8 @@ request builds use standard graphics, EAGL and playback only and cannot publish.
 | Mode | Result after verification |
 | --- | --- |
 | `build` (default) | Downloadable Actions artifacts. Selecting `both` also prepares the full set. No GitHub release or tag. |
-| `draft` | New draft with notes and 22 attached files. Review, edit and publish it from Releases. |
-| `publish` | New draft followed by automatic publication after GitHub confirms all 22 file digests. |
+| `draft` | New draft with notes and 24 attached files. Review, edit and publish it from Releases. |
+| `publish` | New draft followed by automatic publication after GitHub confirms all 24 file digests. |
 
 ### Before a release
 
@@ -263,7 +264,7 @@ request builds use standard graphics, EAGL and playback only and cannot publish.
 3. For `draft` and `publish`, select `both`. Preflight rejects custom graphics,
    Simulator or optimization settings with this selection. Before uploading,
    the workflow checks exact asset names, profile IDs, Maven versions, archive
-   sizes, SHA-256 values and the ten package manifests in `provenance.zip`.
+   sizes, SHA-256 values and the twelve package manifests in `provenance.zip`.
    When changing CI, copy the three `.github/workflows/libgodot_48_*.yml`
    files unchanged to `master`. Keep the existing 4.7 workflows there.
    Only the selected `libgodot_48` commit supplies the scripts, engine pins
@@ -298,7 +299,7 @@ For manual upload, choose `build` with `audio_variant=both`. Download
 `libgodot-release-assets` from Actions within 14 days. Extract the outer ZIP
 and run `shasum -a 256 -c SHA256SUMS` inside it. Check `tag` and
 `revisions.libgodot` in `mobile-release.json`. Create that tag at the recorded
-commit and attach the 22 files individually to the release. Leave the inner
+commit and attach the 24 files individually to the release. Leave the inner
 ZIPs intact so consumers can fetch them by name.
 
 For the local equivalent, use a clean Apple Silicon checkout with the pinned
@@ -324,7 +325,7 @@ Upload the files individually to one release. Keep the names and checksums.
 | Files | Count | Contents |
 | --- | ---: | --- |
 | Android engine ZIPs from the [matrix](#release-matrix) | 6 | One Maven repository per ZIP with one AAR for ARM64 and ARM32 |
-| iOS engine XCFramework ZIPs | 4 | iPhone and Simulator plus dSYMs |
+| iOS engine XCFramework ZIPs | 6 | iPhone and Simulator plus dSYMs |
 | `godot-cpp-android.zip`, `libgodot-cpp.xcframework.zip` | 2 | Shared bindings from the playback-only build |
 | Android engine name with `.zip` replaced by `-native-symbols.zip` | 6 | Symbols for both ABIs matched to AAR Build IDs |
 | `provenance.zip` | 1 | Original manifests, API, audio audits and renderer evidence, grouped by input |
@@ -347,13 +348,13 @@ SDKs needs the applicable notices as well.
 
 The local `release.json` and staged `mobile-release.json` use
 `libgodot-mobile-release/v1`. This replaces the draft
-`libgodot-release-assets/v1` inventory for 4.8. Use `archives` for the 18 SDK
+`libgodot-release-assets/v1` inventory for 4.8. Use `archives` for the 20 SDK
 ZIPs and `SHA256SUMS` for the full staged directory, including the manifest,
 notices and provenance. The original build reports remain in `provenance.zip`.
 
 1. For standard `speed_trace`, select `variants["no-record"]` or
    `variants["with-recording"]`. Each contains Android and iOS entries in
-   `mobile_profiles`. Each of the six additional rows is keyed by the full
+   `mobile_profiles`. Each of the eight additional rows is keyed by the full
    profile ID and contains only its platform. For example,
    `variants["android-gles-size-no-record"].mobile_profiles.android` has
    `graphics="gles"` and `optimize="size"`. Look up the iOS row independently.

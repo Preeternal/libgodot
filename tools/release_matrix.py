@@ -11,6 +11,7 @@ PROFILES = (
     ("android", "standard", "speed_trace"),
     ("ios", "standard", "speed_trace"),
     ("android", "gles", "speed_trace"),
+    ("ios", "gles", "speed_trace"),
     ("android", "gles", "size"),
     ("ios", "standard", "size"),
 )

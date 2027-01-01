@@ -132,7 +132,7 @@ class ReleaseTest(unittest.TestCase):
             values, matrix = out.read_text().split("matrix=")
             self.assertEqual(values, Path(env["GITHUB_ENV"]).read_text())
             self.assertEqual(values, f"GODOT_PUBLISH_VERSION={tag}\nGODOT_VERSION_STATUS={tag.split('.', 3)[3]}\n")
-            self.assertEqual(len(json.loads(matrix)["include"]), 10)
+            self.assertEqual(len(json.loads(matrix)["include"]), 12)
 
     def test_draft_and_publish_for_candidate_and_stable(self):
         for tag in (RC, STABLE):
@@ -149,7 +149,7 @@ class ReleaseTest(unittest.TestCase):
                     self.assertEqual(create[:6], ("release", "create", tag, "--draft", "--target", COMMIT))
                     self.assertEqual("--prerelease" in create, tag == RC)
                     self.assertIn(str(version.notes_path(tag)), create)
-                    self.assertEqual(set(create[-22:]), {str(p) for p in self.files.iterdir()})
+                    self.assertEqual(set(create[-24:]), {str(p) for p in self.files.iterdir()})
                     self.assertEqual(any("draft=false" in c.args for c in gh.call_args_list), mode == "publish")
 
     def test_wrong_input_never_writes(self):

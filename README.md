@@ -58,11 +58,15 @@ keeps system GLES and adds `opengl3_angle` with `gl_compatibility` and
 `CAMetalLayer`. The device slice is independent of this option.
 
 [Mobile release profiles](doc/CI.md#mobile-release-profiles) let you build
-one platform, select a single driver and optimize for size or speed. Preview
+one platform, select a single driver and optimize for size or speed.
+The iOS `gles` profile omits the Godot Metal driver and RenderingDevice on
+iPhone. The release matrix pairs it with the same EAGL and ANGLE Simulator
+slice options as `standard`, with or without microphone capture. Preview
 a configuration without compiling anything.
 
 ```sh
 LIBGODOT_ANDROID_GRAPHICS=gles LIBGODOT_OPTIMIZE=size ./build_prebuilt_release.sh --platform android --plan
+LIBGODOT_IOS_GRAPHICS=gles LIBGODOT_IOS_SIMULATOR=angle python3 -B tools/mobile_profile.py plan ios
 ```
 
 ## Building from source
@@ -145,12 +149,12 @@ For manual runs, select **LibGodot 4.8 Builds** and choose `libgodot_48`
 under **Use workflow from**. The defaults build the
 [full release matrix](doc/CI.md#release-matrix) with both audio modes and Simulator ANGLE.
 Choose [a release mode](doc/CI.md#github-releases) to build only, prepare a
-draft with all 22 assets or publish after verification. Only the last two
+draft with all 24 assets or publish after verification. Only the last two
 modes can write to GitHub. The selected tag sets the SDK version and selects
 the [release notes](releases/).
 
 For a [local release set](doc/CI.md#local-release-packaging) run
-`./build_prebuilt_release.sh --both` in a clean pinned checkout. This builds ten
+`./build_prebuilt_release.sh --both` in a clean pinned checkout. This builds twelve
 engine packages and one pair of shared C++ binding archives. The legacy Swift
 sample targets older APIs and is outside this SDK's validation matrix.
 

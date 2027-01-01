@@ -85,7 +85,7 @@ class ReleaseAssetsTest(unittest.TestCase):
                         "version_patch": 0,
                         "version_status": BASE.split(".", 3)[3],
                     },
-                    "revisions": {"libgodot": COMMIT},
+                    "revisions": {"libgodot": COMMIT, "godot": "b" * 40, "godot_cpp": "c" * 40},
                     "run": {},
                     "build_scripts_sha256": {},
                     "contract_sha256": {
@@ -154,20 +154,20 @@ class ReleaseAssetsTest(unittest.TestCase):
             assets.collect(self.root, self.dest, BASE, self.root, ci=ci)
         sums = assets.artifacts.digest(self.dest / "SHA256SUMS")
         files = github_release.verify_bundle(self.dest, BASE, COMMIT, sums)
-        self.assertEqual(len(files), 22)
+        self.assertEqual(len(files), 24)
 
     def verify(self, directory, stage):
         manifest = self.packages[directory]
         self.assertEqual(manifest["mobile_profiles"], assets.artifacts.profiles(stage))
         return manifest
 
-    def test_ten_packages_produce_eighteen_archives_and_sidecars(self):
+    def test_complete_release_archives_and_sidecars(self):
         self.collect()
         index = json.loads((self.dest / "mobile-release.json").read_text())
         self.assertEqual(index["tag"], BASE)
         self.assertEqual(index["schema"], "libgodot-mobile-release/v1")
-        self.assertEqual(len(index["archives"]), 18)
-        self.assertEqual(len(list(self.dest.iterdir())), 22)
+        self.assertEqual(len(index["archives"]), 20)
+        self.assertEqual(len(list(self.dest.iterdir())), 24)
         self.assertEqual(index["variants"]["with-recording"]["maven_version"], BASE + "-with-recording")
         text = (self.dest / "THIRD_PARTY_NOTICES.txt").read_text()
         self.assertIn("xxHash Library", text)
@@ -177,7 +177,7 @@ class ReleaseAssetsTest(unittest.TestCase):
             digest, name = line.split("  ")
             self.assertEqual(assets.artifacts.digest(self.dest / name), digest)
         with zipfile.ZipFile(self.dest / "provenance.zip") as evidence:
-            self.assertEqual(len(evidence.namelist()), 10)
+            self.assertEqual(len(evidence.namelist()), 12)
         for row in index["variants"].values():
             profiles = row["mobile_profiles"]
             for profile in profiles.values():
@@ -197,6 +197,12 @@ class ReleaseAssetsTest(unittest.TestCase):
         android = self.packages[self.root / "libgodot-android-no-record"]
         android["android_renderer_evidence"]["armeabi-v7a"]["drivers"] = ["opengl3"]
         with self.assertRaisesRegex(ValueError, "Android driver"):
+            self.collect()
+
+    def test_metal_in_gles_device_slice_rejected(self):
+        ios = self.packages[self.root / "libgodot-ios-xcframeworks-gles-speed_trace-sim-angle-with-recording"]
+        ios["renderer_evidence"]["slices"][0]["available_drivers"] = ["metal", "opengl3"]
+        with self.assertRaisesRegex(ValueError, "iOS driver"):
             self.collect()
 
     def test_wrong_simulator_driver_rejected(self):
@@ -332,10 +338,14 @@ class ReleaseAssetsTest(unittest.TestCase):
             self.collect()
 
     def test_missing_archive_rejected(self):
-        manifest = self.packages[self.root / "libgodot-ios-xcframeworks-standard-size-sim-angle-no-record"]
-        manifest["files"].pop("libgodot-standard-size-sim-angle-no-record.xcframework.zip")
-        with self.assertRaisesRegex(ValueError, "archives"):
-            self.collect()
+        for profile in ("standard-size", "gles-speed_trace"):
+            with self.subTest(profile=profile):
+                suffix = f"-{profile}-sim-angle-no-record"
+                manifest = self.packages[self.root / ("libgodot-ios-xcframeworks" + suffix)]
+                with mock.patch.dict(manifest["files"]):
+                    manifest["files"].pop(f"libgodot{suffix}.xcframework.zip")
+                    with self.assertRaisesRegex(ValueError, "archives"):
+                        self.collect()
 
     def test_mixed_sdk_rejected(self):
         manifest = self.packages[self.root / "libgodot-ios-xcframeworks-standard-size-sim-angle-with-recording"]
