@@ -37,7 +37,7 @@ on:
         default: speed_trace
         options: [speed_trace, size]
       audio_variant:
-        description: Select both for the full 10-package release matrix. Keep graphics, optimization and Simulator defaults for both.
+        description: Select both for the full 12-package release matrix. Keep graphics, optimization and Simulator defaults for both.
         type: choice
         default: both
         options: [no-record, with-recording, both]
@@ -208,7 +208,7 @@ jobs:
         with:
           pattern: 'libgodot-{android,ios-xcframeworks}-{no-record,with-recording,gles-*,sim-angle-*,standard-size-*}'
           path: build/packages
-      - name: Verify all ten packages and stage release files
+      - name: Verify all profile packages and stage release files
         id: bundle
         run: |
           python3 -B tools/release_assets.py --ci build/packages build/assets
